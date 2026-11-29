@@ -966,11 +966,11 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 				operator: z.string().nullable().optional().describe('user identification string of the educator making the decision at a gate step (only present for decided approvals)'),
 				decisions: z.array(z.object({
 					decision: z.string().describe('key of the decision or action node'),
-					type: z.enum(['condition', 'split', 'notify', 'flag', 'counter', 'mark']).nullable().describe('type of the node'),
+					type: z.enum(['condition', 'split', 'notify', 'flag', 'counter', 'mark', 'merge']).nullable().describe('type of the node'),
 					title: z.string().nullable().describe('title of the node'),
 					output: z.string().nullable().describe('output taken (the key of a branch, else or next)'),
 					label: z.string().nullable().describe('label of the branch taken (if set)'),
-				})).optional().describe('decisions and actions passed after the step, with the outputs taken (only present if there are any, the organizer nodes only shaping the edges are never listed)'),
+				})).optional().describe('decisions and actions passed after the step, with the outputs taken (only present if any, organizers never listed, merges only as checkpoints)'),
 			})).optional().describe('the visited steps of every run, in the order they were entered'),
 			events: z.array(z.object({
 				run: z.number().int().describe('index of the run'),

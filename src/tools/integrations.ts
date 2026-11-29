@@ -22,7 +22,7 @@ export const EDUBASE_API_TOOLS_INTEGRATIONS = [
 	// GET /integration - Get/check integration
 	{
 		name: 'edubase_get_integration',
-		description: "Get the details of an integration: title, type (api, moodle, canvas, d2l, schoology, lms), whether it is active and its LTI version.",
+		description: "Get the details of an integration: title, type (api, mcp, scim, moodle, canvas, d2l, schoology, lms), whether it is active and its LTI version.",
 		inputSchema: z.object({
 			integration: z.string().describe('integration identification string'),
 		}),
@@ -30,10 +30,10 @@ export const EDUBASE_API_TOOLS_INTEGRATIONS = [
 			integration: z.string().describe('integration identification string'),
 			id: z.string().nullable().optional().describe('external unique integration identifier (if set for the integration)'),
 			title: z.string().describe('title of the integration'),
-			type: z.enum(['api', 'moodle', 'canvas', 'd2l', 'schoology', 'lms']).describe('type of the integration'),
+			type: z.enum(['api', 'mcp', 'scim', 'moodle', 'canvas', 'd2l', 'schoology', 'lms']).describe('type of the integration'),
 			active: z.boolean().describe('integration is active'),
 			lti: z.enum(['1.0/1.1', '1.3']).describe('LTI version (1.0/1.1 or 1.3), only present if the integration is an LMS').optional(),
-			secret_lifetime: z.number().int().nullable().optional().describe('effective secret lifetime in days, null if never expires (API and LTI 1.0/1.1 only)'),
+			secret_lifetime: z.number().int().nullable().optional().describe('effective secret lifetime in days, null if never expires (not for LTI 1.3)'),
 			secret_expired: z.boolean().optional().describe('secret expired, integration stopped until rotated (if lifetime set)'),
 			secret_expires: z.string().optional().describe('UTC secret expiry (if lifetime set)'),
 		}),
@@ -42,17 +42,17 @@ export const EDUBASE_API_TOOLS_INTEGRATIONS = [
 	// POST /integration - Create a new API or LMS integration
 	{
 		name: 'edubase_post_integration',
-		description: "Create a new API or LMS (LTI 1.0/1.1 or 1.3) integration. Returns the integration identification string, get its keys with edubase_get_integration_keys.",
+		description: "Create a new API, MCP, SCIM provisioning or LMS (LTI 1.0/1.1 or 1.3) integration. Returns the integration identification string, get its keys with edubase_get_integration_keys.",
 		inputSchema: z.object({
 			title: z.string().describe('title of the integration'),
 			description: z.string().optional().describe('optional short description'),
-			type: z.enum(['api', 'moodle', 'canvas', 'd2l', 'schoology', 'lms']).optional().describe('type of the integration (default: api)'),
+			type: z.enum(['api', 'mcp', 'scim', 'moodle', 'canvas', 'd2l', 'schoology', 'lms']).optional().describe('type of the integration (default: api), scim credentials only work for SCIM provisioning'),
 			lti: z.enum(['1.0/1.1', '1.3']).optional().describe('LTI version, required for LMS integrations'),
 			platform: z.string().optional().describe('LMS platform URL, only necessary for LMS integrations!'),
-			secret_lifetime: z.number().int().min(0).max(9999).optional().describe('optional secret lifetime in days, 0 for never (default), not for LTI 1.3, capped by policy'),
+			secret_lifetime: z.number().int().min(0).max(9999).optional().describe('optional secret lifetime in days, 0 for never (default), not for LTI 1.3, capped by policy; scim: 1-1095, default max'),
 			organization: z.string().optional().describe('organization identification string to assign the integration to, only an organization of the API application owner can be used, always the organization of the user for organizational members'),
 		}).superRefine((data, ctx) => {
-			if (data.type && data.type !== 'api') {
+			if (data.type && !['api', 'mcp', 'scim'].includes(data.type)) {
 				if (!data.lti) {
 					ctx.addIssue({
 						code: 'custom',
@@ -100,14 +100,14 @@ export const EDUBASE_API_TOOLS_INTEGRATIONS = [
 	// GET /integration:keys - Get integration keys/secrets
 	{
 		name: 'edubase_get_integration_keys',
-		description: "Get the keys and secrets of an integration: the app and secret of API integrations, the consumer key and secret (LTI 1.0/1.1) or the JWK set URL and public key (LTI 1.3) of LMS integrations. Treat the secrets as confidential.",
+		description: "Get the keys and secrets of an integration: the app and secret of API, MCP and SCIM integrations, the consumer key and secret (LTI 1.0/1.1) or the JWK set URL and public key (LTI 1.3) of LMS integrations. Treat the secrets as confidential.",
 		inputSchema: z.object({
 			integration: z.string().describe('integration identification string'),
 		}),
 		outputSchema: z.object({
-			app: z.string().describe('API application identification string, only present if the integration is an API integration').optional(),
+			app: z.string().describe('API application identification string (API, MCP and SCIM integrations only)').optional(),
 			consumer: z.string().describe('consumer key, only present if the integration is an LMS integration using LTI 1.0/1.1').optional(),
-			secret: z.string().describe('secret key, only present if the integration is an API integration or an LMS integration using LTI 1.0/1.1').optional(),
+			secret: z.string().describe('secret key (not for LTI 1.3)').optional(),
 			expires: z.string().nullable().optional().describe('UTC secret expiry, null if never (with secret)'),
 			jwk: z.string().describe('URL for the JWK (JSON Web Key) set, only present if the integration is an LMS integration using LTI 1.3').optional(),
 			pem: z.string().describe('PEM formatted public key, only present if the integration is an LMS integration using LTI 1.3').optional(),
@@ -122,9 +122,9 @@ export const EDUBASE_API_TOOLS_INTEGRATIONS = [
 			integration: z.string().describe('integration identification string'),
 		}),
 		outputSchema: z.object({
-			app: z.string().describe('API application identification string, only present if the integration is an API integration').optional(),
+			app: z.string().describe('API application identification string (API, MCP and SCIM integrations only)').optional(),
 			consumer: z.string().describe('consumer key, only present if the integration is an LMS integration using LTI 1.0/1.1').optional(),
-			secret: z.string().describe('secret key, only present if the integration is an API integration or an LMS integration using LTI 1.0/1.1').optional(),
+			secret: z.string().describe('secret key (not for LTI 1.3)').optional(),
 			expires: z.string().nullable().optional().describe('UTC secret expiry, null if never (with secret)'),
 			jwk: z.string().describe('URL for the JWK (JSON Web Key) set, only present if the integration is an LMS integration using LTI 1.3').optional(),
 			pem: z.string().describe('PEM formatted public key, only present if the integration is an LMS integration using LTI 1.3').optional(),
