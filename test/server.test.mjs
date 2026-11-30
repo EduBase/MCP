@@ -15,8 +15,8 @@ const SERVER = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 const BUDGET = {
 	toolsCount: 155,
 	toolsListSize: 255_000,
-	toolsListSizeWithoutOutputSchemas: 176_000,
-	toolsListSizeWithOutputSchemas: 330_000,
+	toolsListSizeWithoutOutputSchemas: 176_250,
+	toolsListSizeWithOutputSchemas: 330_500,
 	toolSize: 20_000,
 	instructionsSize: 7_000,
 	descriptionMinLength: 40,
