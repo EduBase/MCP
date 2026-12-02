@@ -20,6 +20,9 @@ const EXAM_CERTIFICATES_OUTPUT_SCHEMA = z.object({
     configured: z.boolean().describe('the certificates are configured, so they can be issued'),
     supervisors_only: z.boolean().optional().describe('only the supervisors can issue the certificates, the examinees cannot get their own ones'),
     email_send: z.boolean().optional().describe('the certificates are sent to the examinees in email automatically'),
+    email_cc: z.array(z.string()).optional().describe('addresses getting a copy of the certificate emails'),
+    email_subject: z.string().optional().describe('custom email subject, empty for the default'),
+    email_text: z.string().optional().describe('custom email text (basic HTML), empty for the default'),
     preset: z.string().nullable().optional().describe('identification string of the certificate preset configuring the certificates (see edubase_get_exam_certificates_presets), null if the certificates are configured manually'),
     language: z.string().optional().describe('language of the certificates'),
     title: z.string().optional().describe('title of the certificates'),
@@ -641,7 +644,10 @@ export const EDUBASE_API_TOOLS_EXAMS = [
             exam: z.string().describe('exam identification string'),
             enabled: z.boolean().optional().describe('issue certificates for the exam, needs the certificate feature to be enabled for the user, not available for surveys, and needs a grading that decides whether the test was successful (see the certificates flag in edubase_get_quiz_grading_presets), the configuration is kept when the certificates are disabled'),
             supervisors_only: z.boolean().optional().describe('only allow the supervisors to issue the certificates, so the examinees cannot get their own ones'),
-            email_send: z.boolean().optional().describe('send the certificates to the examinees in email automatically, needs the certificate email sending feature to be enabled on the instance'),
+            email_send: z.boolean().optional().describe('send the certificates to the examinees in email automatically (registered users at their account address), needs the email sending features on the instance like every email_ setting, which are kept when it is turned off'),
+            email_cc: z.array(z.string()).max(10).optional().describe('addresses getting a copy of the certificate emails, empty list removes all'),
+            email_subject: z.string().max(120).optional().describe('custom subject of the certificate emails, {name} and {exam} are replaced, empty for the default'),
+            email_text: z.string().max(1280).optional().describe('custom text of the certificate emails with basic formatting, {name} and {exam} are replaced, empty for the default'),
             language: z.string().optional().describe('language of the certificates, only the languages EduBase is translated to are available (default: language of the exam)'),
             title: z.string().min(1).max(80).optional().describe('title of the certificates, certificates are only issued once they have a title'),
             text1: z.string().max(320).optional().describe('text displayed under the data of the examinee, the multi line texts (text1, text2 and notes) support basic formatting (bold, italic, underline, subscript, superscript) and line breaks'),
@@ -715,7 +721,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
     // PUT /exam:certificates - Replace the complete certificate configuration of an exam
     {
         name: 'edubase_put_exam_certificates',
-        description: "Replace the complete certificate configuration of an exam with a preset or with the configuration of another exam. The certificates have to be enabled for the exam, and its settings cannot be changed while it is locked.",
+        description: "Replace the complete certificate configuration of an exam with a preset or with the configuration of another exam. The supervisors_only and email_ settings of the exam are kept. The certificates have to be enabled for the exam, and its settings cannot be changed while it is locked.",
         inputSchema: z.object({
             exam: z.string().describe('exam identification string (the target exam)'),
             preset: z.string().optional().describe('certificate preset identification string (see edubase_get_exam_certificates_presets), the settings of the preset are applied to the exam, and they are kept up to date with the preset'),
