@@ -147,7 +147,7 @@ export const EDUBASE_API_TOOLS_PLAYS = [
     // POST /exam:results:export - Generate a download link for the results of an exam
     {
         name: 'edubase_post_exam_results_export',
-        description: 'Generate a download link for the results of an exam. The generated link is not authenticated, so it can be handed over to any service, but it can only be used once and it expires in an hour. Only those examinees are exported that are visible for the current user, and the exported columns are controlled by the export settings of the exam (see edubase_get_exam_settings). Exporting the results needs reporting permission for the exam.',
+        description: 'Generate a download link for the results of an exam. The generated link is not authenticated, so it can be handed over to any service, but it can only be used once and it expires in an hour. Only those examinees are exported that are visible for the current user, and the exported columns are controlled by the export settings of the exam (see edubase_get_exam_settings). AI usage and counted journey tests may be added. Exporting the results needs reporting permission for the exam.',
         inputSchema: z.object({
             exam: z.string().describe('exam identification string'),
             format: z.enum(['csv', 'xlsx']).describe('format of the exported file (csv: semicolon separated values, xlsx: Excel 2007+ workbook), default: the export_format setting of the exam').optional(),
