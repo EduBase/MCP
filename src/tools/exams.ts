@@ -242,7 +242,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 			exam: z.string().describe('exam identification string'),
 			nonblocking: z.boolean().describe('exam accounts are exclusively assigned to the exam and cannot be assigned to other exams during the exam period'),
 			pausable: z.boolean().describe('tests can be paused and continued later during the exam period'),
-			questionless: z.boolean().optional().describe('the test has no questions, the examinees complete it right away by starting it (only present if not a survey or championship)'),
+			questionless: z.boolean().describe('the test has no questions, the examinees complete it right away by starting it'),
 			timelimit: z.number().int().nullable().describe('time limit of the whole test in seconds (as a number), null if the setting of the Quiz set is used, or 0 if there is no time limit'),
 			roundtime: z.number().int().nullable().describe('time limit of a single question in seconds (as a number), TURNS/MINI Quiz sets only, null if the setting of the Quiz set is used, or 0 if there is no time limit'),
 			freeze_round: z.boolean().describe('the current round of the exam is frozen, no new round can be started'),
@@ -281,7 +281,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 			exam: z.string().describe('exam identification string'),
 			nonblocking: z.boolean().optional().describe('exam accounts are exclusively assigned to the exam and cannot be assigned to other exams during the exam period, always true for homeworks and surveys, cannot be disabled when the exam already has results or when some tests are currently paused'),
 			pausable: z.boolean().optional().describe('allow tests to be paused and continued later during the exam period, only available for non-blocking exams and always true for homeworks, cannot be disabled when some tests are currently paused, automatically disabled when nonblocking is disabled'),
-			questionless: z.boolean().optional().describe('do not show the questions of the Quiz set, the examinees complete the test right away by starting it, only available if not a survey or championship, cannot be changed anymore when the current round already has results, until a new round is started (see edubase_post_exam_round)'),
+			questionless: z.boolean().optional().describe('do not show the questions of the Quiz set, the examinees complete the test right away by starting it, cannot be changed anymore when the current round already has results, until a new round is started (see edubase_post_exam_round)'),
 			timelimit: z.union([
 				z.number().int().min(0),
 				z.string().regex(/^(\d+|default)$/i),
@@ -318,7 +318,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 			exam: z.string().describe('exam identification string'),
 			nonblocking: z.boolean().describe('exam accounts are exclusively assigned to the exam and cannot be assigned to other exams during the exam period'),
 			pausable: z.boolean().describe('tests can be paused and continued later during the exam period'),
-			questionless: z.boolean().optional().describe('the test has no questions, the examinees complete it right away by starting it (only present if not a survey or championship)'),
+			questionless: z.boolean().describe('the test has no questions, the examinees complete it right away by starting it'),
 			timelimit: z.number().int().nullable().describe('time limit of the whole test in seconds (as a number), null if the setting of the Quiz set is used, or 0 if there is no time limit'),
 			roundtime: z.number().int().nullable().describe('time limit of a single question in seconds (as a number), TURNS/MINI Quiz sets only, null if the setting of the Quiz set is used, or 0 if there is no time limit'),
 			freeze_round: z.boolean().describe('the current round of the exam is frozen, no new round can be started'),
@@ -352,7 +352,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 	// PUT /exam:settings - Replace the complete configuration of an exam with the configuration of another exam
 	{
 		name: 'edubase_put_exam_settings',
-		description: "Replace the complete configuration of an exam with the configuration of another exam. Exam specific data and state (automatic account generation, rounds, notifications, login settings and previously used patterns) is never copied. Branding, and the attached learning materials (course, SCORM package and video) of the target exam are kept as well. The questionless setting is only copied if not a survey or championship, and it is kept unchanged while the current round of the target exam already has results.",
+		description: "Replace the complete configuration of an exam with the configuration of another exam. Exam specific data and state (automatic account generation, rounds, notifications, login settings and previously used patterns) is never copied. Branding, and the attached learning materials (course, SCORM package and video) of the target exam are kept as well. The questionless setting is not copied to surveys, and it is kept unchanged while the current round of the target exam already has results.",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string (the target exam)'),
 			source: z.string().describe('exam identification string to copy the settings from, must be different from the target exam'),
@@ -476,7 +476,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 			name: z.union([
 				z.boolean(),
 				z.string(),
-			]).describe('the full name of the examinee is requested (false: the field is not used, true: the field is used with its default label, otherwise the custom label of the field)'),
+			]).describe('the full name of the examinee is requested (false: the field is not used, the names of generated examinees can still come from a custom text field, true: the field is used with its default label, otherwise the custom label of the field)'),
 			email: z.union([
 				z.boolean(),
 				z.string(),
@@ -509,13 +509,13 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 	// POST /exam:fields - Change the built-in user data fields of an exam, and replace the complete list of its custom fields
 	{
 		name: 'edubase_post_exam_fields',
-		description: "Change the built-in user data fields of an exam, and replace the complete list of its custom fields. The view_results_identifier setting of the exam is cleared when the selected custom field is not a unique free text field anymore.",
+		description: "Change the built-in user data fields of an exam, and replace the complete list of its custom fields. The view_results_identifier setting of the exam is cleared when the selected custom field is not a unique free text field anymore. Taking the names of generated examinees from a custom field (set on the interface) is turned off when that field is removed or is not a text field anymore.",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
 			name: z.union([
 				z.boolean(),
 				z.string().min(1).max(255),
-			]).optional().describe('request the full name of the examinee (true: use the field with its default label, false: do not use the field but keep its other settings, any other value is used as the label of the field)'),
+			]).optional().describe('request the full name of the examinee (true: use the field with its default label, false: do not use the field but keep its other settings, any other value is used as the label of the field), enabling it turns off taking the names from a custom text field'),
 			email: z.union([
 				z.boolean(),
 				z.string().min(1).max(255),
@@ -548,7 +548,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 			name: z.union([
 				z.boolean(),
 				z.string(),
-			]).describe('the full name of the examinee is requested (false: the field is not used, true: the field is used with its default label, otherwise the custom label of the field)'),
+			]).describe('the full name of the examinee is requested (false: the field is not used, the names of generated examinees can still come from a custom text field, true: the field is used with its default label, otherwise the custom label of the field)'),
 			email: z.union([
 				z.boolean(),
 				z.string(),
