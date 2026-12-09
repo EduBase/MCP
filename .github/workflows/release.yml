@@ -3,33 +3,90 @@
 # and a fresh build of dist (pull requests might only change src) are committed to main and the
 # Publish workflow is started, which tags the commit and creates a GitHub release once everything is
 # published. Without one of these labels nothing happens.
-# pull_request_target also has the secrets for pull requests from forks. It is safe here, as the job
-# only runs after the merge and only runs code from main: the pull request's package.json is only read.
+# It runs on pushes to main and looks up the pull request merged by the pushed commit: GitHub blocks
+# pull_request_target on public repositories by default, and pull_request runs on the pull request's
+# merge ref, which the release environment does not accept. Only code from main runs: the pull
+# request's package.json is only read. Pushes without a merged pull request (the release commits too)
+# skip the release job. Run it by hand on main with a pull request number to redo a missed release.
 # The release app can skip the pull request rule of main, so it is only available in this job: its
 # credentials live in the release environment, which only main can use.
 name: Release
-run-name: Releasing pull request ${{ github.event.pull_request.number }}
 on:
-  pull_request_target:
-    types:
-      - closed
+  push:
     branches:
       - main
-concurrency:
-  group: release
-  cancel-in-progress: false
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Number of the merged pull request to release
+        required: true
 permissions:
   contents: read
 jobs:
+  pull-request:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      level: ${{ steps.find.outputs.level }}
+      number: ${{ steps.find.outputs.number }}
+      base: ${{ steps.find.outputs.base }}
+      title: ${{ steps.find.outputs.title }}
+    steps:
+      - name: Find merged pull request
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          NUMBER: ${{ inputs.pull_request }}
+        run: |
+          # A push releases the pull request merged by its head commit, a manual run the one given
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            [[ "$NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::Invalid pull request number: $NUMBER"; exit 1; }
+            pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER")"
+            if [[ "$(jq -r '.merged_at != null and .base.ref == "main"' <<<"$pr")" != "true" ]]; then
+              echo "::error::Pull request #$NUMBER is not merged into main"
+              exit 1
+            fi
+          else
+            pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" --jq "map(select(.merged_at != null and .base.ref == \"main\" and .merge_commit_sha == \"$SHA\")) | first // empty")"
+            if [[ -z "$pr" ]]; then
+              echo "No pull request was merged by $SHA, nothing to release" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          # The largest label wins, labels match case-insensitively
+          labels=",$(jq -r '[.labels[].name | ascii_downcase] | join(",")' <<<"$pr"),"
+          case "$labels" in
+            *,major,*) level="major" ;;
+            *,minor,*) level="minor" ;;
+            *,patch,*) level="patch" ;;
+            *) level="" ;;
+          esac
+          number="$(jq -r .number <<<"$pr")"
+          if [[ -z "$level" ]]; then
+            echo "Pull request #$number has no major, minor or patch label, nothing to release" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "level=$level"
+            echo "number=$number"
+            echo "base=$(jq -r .base.sha <<<"$pr")"
+            echo "title=$(jq -r '.title | gsub("[\r\n]+"; " ")' <<<"$pr")"
+          } >> "$GITHUB_OUTPUT"
   release:
-    if: >-
-      github.event.pull_request.merged &&
-      (contains(github.event.pull_request.labels.*.name, 'major') ||
-      contains(github.event.pull_request.labels.*.name, 'minor') ||
-      contains(github.event.pull_request.labels.*.name, 'patch'))
+    needs: pull-request
+    if: needs.pull-request.outputs.level != ''
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 10
+    # Only jobs that release wait for each other, so the release commits' own runs never displace one
+    concurrency:
+      group: release
+      cancel-in-progress: false
     steps:
       # Pushes with GITHUB_TOKEN could not skip the rule, and its events would start no workflows
       - name: Create token
@@ -54,16 +111,11 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          NUMBER: ${{ github.event.pull_request.number }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          LEVEL: ${{ needs.pull-request.outputs.level }}
+          NUMBER: ${{ needs.pull-request.outputs.number }}
+          BASE: ${{ needs.pull-request.outputs.base }}
         run: |
-          # The largest label wins (labels match case-insensitively in the job condition too)
-          case ",${LABELS,,}," in
-            *,major,*) level="major" ;;
-            *,minor,*) level="minor" ;;
-            *) level="patch" ;;
-          esac
+          level="$LEVEL"
           # A version set by hand is one this pull request changed, whichever way it was merged
           git fetch --quiet origin "refs/pull/$NUMBER/head"
           proposed="$(git show FETCH_HEAD:package.json | jq -r .version)"
@@ -104,7 +156,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           VERSION: ${{ steps.release.outputs.version }}
-          TITLE: ${{ github.event.pull_request.title }}
+          TITLE: ${{ needs.pull-request.outputs.title }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=release -f "client_payload[version]=$VERSION" -f "client_payload[title]=$TITLE"
           echo "Publishing $VERSION" >> "$GITHUB_STEP_SUMMARY"
