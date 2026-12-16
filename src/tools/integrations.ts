@@ -22,7 +22,7 @@ export const EDUBASE_API_TOOLS_INTEGRATIONS = [
 	// GET /integration - Get/check integration
 	{
 		name: 'edubase_get_integration',
-		description: "Get the details of an integration: title, type (api, mcp, scim, moodle, canvas, d2l, schoology, lms), whether it is active and its LTI version.",
+		description: "Get the details of an integration: title, type, whether it is active, its LTI version or SCIM provider and its secret expiry.",
 		inputSchema: z.object({
 			integration: z.string().describe('integration identification string'),
 		}),
@@ -32,10 +32,11 @@ export const EDUBASE_API_TOOLS_INTEGRATIONS = [
 			title: z.string().describe('title of the integration'),
 			type: z.enum(['api', 'mcp', 'scim', 'moodle', 'canvas', 'd2l', 'schoology', 'lms']).describe('type of the integration'),
 			active: z.boolean().describe('integration is active'),
-			lti: z.enum(['1.0/1.1', '1.3']).describe('LTI version (1.0/1.1 or 1.3), only present if the integration is an LMS').optional(),
-			secret_lifetime: z.number().int().nullable().optional().describe('effective secret lifetime in days, null if never expires (not for LTI 1.3)'),
-			secret_expired: z.boolean().optional().describe('secret expired, integration stopped until rotated (if lifetime set)'),
-			secret_expires: z.string().optional().describe('UTC secret expiry (if lifetime set)'),
+			lti: z.enum(['1.0/1.1', '1.3']).describe('LTI version (LMS only)').optional(),
+			scim_provider: z.enum(['generic', 'entra']).optional().describe('SCIM provider (SCIM only)'),
+			secret_lifetime: z.number().int().nullable().optional().describe('effective secret lifetime in days, null if never expires'),
+			secret_expired: z.boolean().optional().describe('secret expired, integration stopped until rotated'),
+			secret_expires: z.string().optional().describe('UTC secret expiry'),
 		}),
 	},
 
@@ -49,6 +50,7 @@ export const EDUBASE_API_TOOLS_INTEGRATIONS = [
 			type: z.enum(['api', 'mcp', 'scim', 'moodle', 'canvas', 'd2l', 'schoology', 'lms']).optional().describe('type of the integration (default: api), scim credentials only work for SCIM provisioning'),
 			lti: z.enum(['1.0/1.1', '1.3']).optional().describe('LTI version, required for LMS integrations'),
 			platform: z.string().optional().describe('LMS platform URL, only necessary for LMS integrations!'),
+			scim_provider: z.enum(['generic', 'entra']).optional().describe('optional SCIM provider (default: generic), entra allows Entra workload federation'),
 			secret_lifetime: z.number().int().min(0).max(9999).optional().describe('optional secret lifetime in days, 0 for never (default), not for LTI 1.3, capped by policy; scim: 1-1095, default max'),
 			organization: z.string().optional().describe('organization identification string to assign the integration to, only an organization of the API application owner can be used, always the organization of the user for organizational members'),
 		}).superRefine((data, ctx) => {
@@ -77,12 +79,13 @@ export const EDUBASE_API_TOOLS_INTEGRATIONS = [
 	// PATCH /integration - Update integration
 	{
 		name: 'edubase_patch_integration',
-		description: "Enable or disable an integration, move it to another organization or set its secret lifetime.",
+		description: "Enable or disable an integration, move it to another organization, set its secret lifetime or SCIM provider.",
 		inputSchema: z.object({
 			integration: z.string().describe('integration identification string'),
 			active: z.boolean().optional().describe('enable or disable the integration'),
 			secret_lifetime: z.number().int().min(0).max(9999).optional().describe('optional secret lifetime in days, 0 for never, as in edubase_post_integration'),
-			organization: z.string().optional().describe('organization identification string to move the integration to, only an organization of the API application owner can be used, only the owner of the integration (or an administrator) can change the organization, send "none" (or an empty value) to remove the integration from its current organization, always the organization of the user for organizational members'),
+			scim_provider: z.enum(['generic', 'entra']).optional().describe('optional SCIM provider'),
+			organization: z.string().optional().describe('organization identification string to move the integration to, as in edubase_post_integration, only by the owner (or an administrator), "none" (or empty) removes it'),
 		}),
 		outputSchema: z.object({}).optional(),
 	},
