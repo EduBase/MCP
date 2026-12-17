@@ -9,7 +9,7 @@ const EXAM_REPORT_FILTERS = z.record(z.string(), z.union([
 		max: z.union([z.number(), z.string()]).optional().describe('highest value (inclusive)'),
 	}),
 ]));
-const EXAM_REPORT_FILTERS_DESCRIPTION = 'keyed by the label (or hash) of a custom user data field with filtering configured or the users list filter enabled (see edubase_get_exam_fields), the value is a filterable option of the field or a list of them (listed by edubase_get_exam_report), number, from-to, date and datetime fields with the users list filter can use a range instead (min and/or max, numbers or YYYY-MM-DD dates), the examinees have to match any value of a field and all fields';
+const EXAM_REPORT_FILTERS_DESCRIPTION = 'keyed by the label (or hash) of a custom user data field with filtering configured or the users list filter enabled (see edubase_get_exam_fields, or aggregated by a journey), the value is a filterable option of the field or a list of them (listed by edubase_get_exam_report), number, from-to, date and datetime fields with the users list filter can use a range instead (min and/or max, numbers or YYYY-MM-DD dates), the examinees have to match any value of a field and all fields';
 
 export const EDUBASE_API_TOOLS_PLAYS = [
 	// GET /quiz:results:play - Get detailed results for a specific Quiz play
@@ -201,7 +201,7 @@ export const EDUBASE_API_TOOLS_PLAYS = [
 					min: z.string(),
 					max: z.string(),
 				}).optional().describe('lowest and highest value given (range filters only)'),
-			})).describe('the custom user data fields usable as filters'),
+			})).describe('the custom user data fields usable as filters (also aggregated by a journey)'),
 		}),
 	},
 
