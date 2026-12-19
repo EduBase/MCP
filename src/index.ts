@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolResult, isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { randomUUID } from "node:crypto";
@@ -53,25 +53,30 @@ const EDUBASE_OAUTH_RESOURCE_URL = (process.env.EDUBASE_OAUTH_RESOURCE_URL || ED
 const EDUBASE_OAUTH = ((process.env.EDUBASE_OAUTH || 'false') == 'true' && STREAMABLE_HTTP && EDUBASE_OAUTH_AUTHORIZATION_SERVER.length > 0 && EDUBASE_OAUTH_RESOURCE_URL.length > 0);
 
 /* Supported tools and prompts */
-import { EduBaseToolset, EDUBASE_TOOLSETS_ALWAYS_ENABLED, EDUBASE_TOOLS_CONFIRM, parseToolsets, selectTools } from "./tools.js";
+import { EduBaseApiToolWithToolset, EduBaseToolset, EDUBASE_TOOLS_CONFIRM, parseToolsets, selectTools } from "./tools.js";
+import { EDUBASE_SEARCH_CORE_TOOLS, EDUBASE_SEARCH_RESULT_BUDGET, EDUBASE_SEARCH_TOOL, EDUBASE_TOOL_TIERS, describeTool, getExecuteToolName, getToolTier, searchTools } from "./search.js";
 import { selectPrompts, getPromptResult, EduBaseElicitForm } from "./prompts.js";
 import type { EduBaseContentType } from "./prompts/common.js";
 import { registerResources, selectReferences, getReferenceUri } from "./resources.js";
 import { getSiteUrl, getContentLinks } from "./links.js";
 import { getServerInstructions, getToolsetSummary } from "./instructions.js";
 
-/* Toolsets and read-only mode (per-session configuration can only narrow these down) */
-type EduBaseToolOptions = { toolsets: EduBaseToolset[]; readOnly: boolean; dynamic: boolean; contentResources: boolean };
+/* Toolsets, read-only mode and tool search mode (per-session configuration can only narrow these down) */
+type EduBaseToolOptions = { toolsets: EduBaseToolset[]; readOnly: boolean; search: boolean; contentResources: boolean };
 const EDUBASE_FILTER_TOOLSETS = parseToolsets(process.env.EDUBASE_TOOLSETS);
 if (EDUBASE_FILTER_TOOLSETS.unknown.length > 0) {
 	console.error('Error: EDUBASE_TOOLSETS environment variable contains unknown toolsets: ' + EDUBASE_FILTER_TOOLSETS.unknown.join(', '));
 	process.exit(1);
 }
 const EDUBASE_FILTER_READ_ONLY = ((process.env.EDUBASE_READONLY || 'false') == 'true');
-const EDUBASE_FILTER_DYNAMIC = ((process.env.EDUBASE_DYNAMIC_TOOLSETS || 'false') == 'true');
+/* Tool search mode: the API tools are searched and executed through a few fixed tools instead of being listed (for clients putting every listed tool into the context of the model) */
+const EDUBASE_FILTER_SEARCH = ((process.env.EDUBASE_TOOL_SEARCH || 'false') == 'true');
+if (process.env.EDUBASE_DYNAMIC_TOOLSETS == 'true' && !EDUBASE_FILTER_SEARCH) {
+	console.error('Warning: EDUBASE_DYNAMIC_TOOLSETS is not supported anymore, every tool is listed. Use EDUBASE_TOOL_SEARCH=true to keep the tool list small');
+}
 /* Exams and Quiz sets of the account as resources (they read the account when listed, so they can be turned off, e.g. for registries inspecting the server without credentials) */
 const EDUBASE_CONTENT_RESOURCES = ((process.env.EDUBASE_CONTENT_RESOURCES || 'true') == 'true');
-const EDUBASE_TOOL_OPTIONS: EduBaseToolOptions = { toolsets: EDUBASE_FILTER_TOOLSETS.toolsets, readOnly: EDUBASE_FILTER_READ_ONLY, dynamic: EDUBASE_FILTER_DYNAMIC, contentResources: EDUBASE_CONTENT_RESOURCES };
+const EDUBASE_TOOL_OPTIONS: EduBaseToolOptions = { toolsets: EDUBASE_FILTER_TOOLSETS.toolsets, readOnly: EDUBASE_FILTER_READ_ONLY, search: EDUBASE_FILTER_SEARCH, contentResources: EDUBASE_CONTENT_RESOURCES };
 
 /* Ask the user through the client (elicitation) to confirm the changes that cannot be undone, and to pick the question types of the prompts (only with clients supporting it) */
 const EDUBASE_ELICITATION = ((process.env.EDUBASE_ELICITATION || 'true') == 'true');
@@ -135,18 +140,18 @@ function getEduBaseAuthentication(req: Request): EduBaseAuthentication | null {
 	return null;
 }
 function getEduBaseToolOptions(req: Request): EduBaseToolOptions {
-	/* Use toolsets, read-only, dynamic toolsets mode and content resources from provider configuration */
+	/* Use toolsets, read-only, tool search mode and content resources from provider configuration */
 	const providerConfig = getProviderConfig(req);
 	let toolsets = providerConfig?.toolsets ?? null;
 	let readOnly = providerConfig?.readOnly ?? false;
-	let dynamic = providerConfig?.dynamic ?? false;
+	let search = providerConfig?.search ?? false;
 	let contentResources = providerConfig?.contentResources ?? true;
 	if (!toolsets) {
 		/* Use toolsets from request headers or query parameters */
 		toolsets = getHeaderValue(req, 'edubase-mcp-toolsets') || (typeof req.query?.toolsets == 'string' ? req.query.toolsets : null);
 	}
 	readOnly = readOnly || getHeaderValue(req, 'edubase-mcp-readonly') == 'true' || req.query?.read_only == 'true';
-	dynamic = dynamic || getHeaderValue(req, 'edubase-mcp-dynamic') == 'true' || req.query?.dynamic_toolsets == 'true';
+	search = search || getHeaderValue(req, 'edubase-mcp-tool-search') == 'true' || req.query?.tool_search == 'true';
 	contentResources = contentResources && getHeaderValue(req, 'edubase-mcp-content-resources') != 'false' && req.query?.content_resources != 'false';
 	const requested = parseToolsets(toolsets);
 	if (requested.unknown.length > 0) {
@@ -155,7 +160,7 @@ function getEduBaseToolOptions(req: Request): EduBaseToolOptions {
 	return {
 		toolsets: EDUBASE_TOOL_OPTIONS.toolsets.filter((toolset) => requested.toolsets.includes(toolset)),
 		readOnly: EDUBASE_TOOL_OPTIONS.readOnly || readOnly,
-		dynamic: EDUBASE_TOOL_OPTIONS.dynamic || dynamic,
+		search: EDUBASE_TOOL_OPTIONS.search || search,
 		contentResources: EDUBASE_TOOL_OPTIONS.contentResources && contentResources,
 	};
 }
@@ -188,7 +193,7 @@ function createMcpServer(apiUrl: string | null = null, authentication: EduBaseAu
 					listChanged: true
 				},
 			},
-			instructions: getServerInstructions(toolOptions.toolsets, toolOptions.readOnly, toolOptions.dynamic),
+			instructions: getServerInstructions(toolOptions.toolsets, toolOptions.readOnly, toolOptions.search),
 		},
 	);
 
@@ -216,7 +221,7 @@ function createMcpServer(apiUrl: string | null = null, authentication: EduBaseAu
 		server.registerPrompt(prompt.name, { title: prompt.title, description: prompt.description, argsSchema: prompt.argsSchema }, async (args, extra) => {
 			const elicit = elicitForm(extra);
 			return getPromptResult(prompt, args, {
-				dynamic: toolOptions.dynamic,
+				search: toolOptions.search,
 				readOnly: toolOptions.readOnly,
 				/* A failed question (e.g. a client without multi-select support) falls back to the defaults */
 				elicit: elicit ? async (...form) => elicit(...form).catch(() => null) : undefined,
@@ -343,170 +348,201 @@ function createMcpServer(apiUrl: string | null = null, authentication: EduBaseAu
 			};
 		}
 	});
-	const registeredToolsets = new Map<EduBaseToolset, { name: string; tool: RegisteredTool }[]>();
-	selectTools(toolOptions.toolsets, toolOptions.readOnly).forEach((tool) => {
-		/* Register tools */
-		const registeredTool = server.registerTool(tool.name, {
+	/* Call the EduBase API endpoint of a tool (structured: the tool is listed with its output schema, so the result has to carry structured content) */
+	const callApiTool = async (tool: EduBaseApiToolWithToolset, args: any, ctx: any, structured: boolean): Promise<CallToolResult> => {
+		const withStructured = (value: Record<string, unknown>) => structured ? withStructuredContent(value) : {};
+		try {
+			const name = tool.name;
+			/* Decompose request and check arguments */
+			if (!name.match(/^edubase_(get|post|patch|put|delete)_/)) {
+				throw new Error('Invalid tool configuration');
+			}
+			if (!args) {
+				throw new Error('No arguments provided');
+			}
+
+			/* Prefer the current request's bearer (threaded via _meta) over the closure-captured authentication, so that refreshed OAuth tokens take effect within an existing session without needing a new MCP session id. */
+			const effectiveAuth = getRequestAuthentication(ctx);
+
+			/* Ask the user to confirm the changes that cannot be undone */
+			const elicit = EDUBASE_TOOLS_CONFIRM.has(name) ? elicitForm(ctx) : undefined;
+			if (elicit) {
+				const details = Object.entries(args).filter(([, value]) => value !== undefined && value !== '').map(([key, value]) => `${key}: ${typeof value == 'string' ? value : JSON.stringify(value)}`).join(', ');
+				const answer = await elicit(`${tool.annotations?.title || name}${details ? ` (${details})` : ''}. This cannot be undone.`, {
+					confirm: { type: 'boolean', title: 'Yes, I want to do this', default: false },
+				}, ['confirm']);
+				if (answer?.confirm !== true) {
+					return {
+						content: [{ type: 'text', text: 'The user did not confirm this change in EduBase, nothing was changed. Do not retry unless the user asks for it again.' }],
+						isError: true,
+					};
+				}
+			}
+
+			/* Prepare and send API request */
+			const [ , method, ...endpoint ] = name.split('_');
+			const request = tool.request ? tool.request(args) : { endpoint: endpoint.join(':'), args: args };
+			const response = await sendEduBaseApiRequest(method, (apiUrl || EDUBASE_API_URL) + '/' + request.endpoint, expandCustomFields(request.args), effectiveAuth);
+
+			/* Nothing had to be changed: a success for the model, but the SDK only accepts a result without the structured content of the output schema if it is flagged as an error */
+			if (response === EDUBASE_API_NOT_MODIFIED) {
+				const described = structured && !isEmptyObjectSchema(tool.outputSchema) && EDUBASE_OUTPUT_SCHEMAS != 'off';
+				return {
+					content: [{ type: 'text', text: 'Nothing was changed in EduBase, as the requested values are already set (or there was nothing to do). This is not a failure, do not retry.' }],
+					...(described ? {} : withStructured({})),
+					isError: described,
+				};
+			}
+
+			/* Return response (with links to the contents in EduBase) */
+			const links = getContentLinks(name, args, response, siteUrl);
+			if (isEmptyObjectSchema(tool.outputSchema)) {
+				/* Endpoint with empty output schema */
+				return {
+					content: [{ type: 'text', text: structured ? '{}' : 'Success.' }, ...links],
+					...withStructured({}),
+					isError: false,
+				};
+			} else if (response.length == 0) {
+				/* Endpoint without response */
+				return {
+					content: [{ type: 'text', text: 'Success.' }, ...links],
+					isError: false,
+				};
+			}
+			else if (typeof response != 'object') {
+				/* Response should be an object (hash or list) at this point */
+				throw new Error('Invalid response');
+			}
+			else
+			{
+				/* Return response (schema will be validated automatically) */
+				return {
+					content: [{ type: 'text', text: JSON.stringify(response) }, ...links],
+					...withStructured(response),
+					isError: false,
+				};
+			}
+		} catch (error) {
+			/* Request failed */
+			return {
+				content: [{
+					type: 'text',
+					text: `${error instanceof Error ? error.message : String(error)}`,
+				}],
+				isError: true,
+			};
+		}
+	};
+
+	/* Register tools (in tool search mode only the core ones, the rest is searched and executed) */
+	const tools = selectTools(toolOptions.toolsets, toolOptions.readOnly);
+	tools.filter((tool) => !toolOptions.search || EDUBASE_SEARCH_CORE_TOOLS.includes(tool.name)).forEach((tool) => {
+		server.registerTool(tool.name, {
 			description: tool.description,
 			inputSchema: tool.inputSchema as any,
 			outputSchema: withOutputSchema(tool.outputSchema as any),
 			annotations: tool.annotations,
-		}, async (args: any, ctx: any): Promise<CallToolResult> => {
-			try {
-				const name = tool.name;
-				/* Decompose request and check arguments */
-				if (!name.match(/^edubase_(get|post|patch|put|delete)_/)) {
-					throw new Error('Invalid tool configuration');
-				}
-				if (!args) {
-					throw new Error('No arguments provided');
-				}
-
-				/* Prefer the current request's bearer (threaded via _meta) over the closure-captured authentication, so that refreshed OAuth tokens take effect within an existing session without needing a new MCP session id. */
-				const effectiveAuth = getRequestAuthentication(ctx);
-
-				/* Ask the user to confirm the changes that cannot be undone */
-				const elicit = EDUBASE_TOOLS_CONFIRM.has(name) ? elicitForm(ctx) : undefined;
-				if (elicit) {
-					const details = Object.entries(args).filter(([, value]) => value !== undefined && value !== '').map(([key, value]) => `${key}: ${typeof value == 'string' ? value : JSON.stringify(value)}`).join(', ');
-					const answer = await elicit(`${tool.annotations?.title || name}${details ? ` (${details})` : ''}. This cannot be undone.`, {
-						confirm: { type: 'boolean', title: 'Yes, I want to do this', default: false },
-					}, ['confirm']);
-					if (answer?.confirm !== true) {
-						return {
-							content: [{ type: 'text', text: 'The user did not confirm this change in EduBase, nothing was changed. Do not retry unless the user asks for it again.' }],
-							isError: true,
-						};
-					}
-				}
-
-				/* Prepare and send API request */
-				const [ , method, ...endpoint ] = name.split('_');
-				const request = tool.request ? tool.request(args) : { endpoint: endpoint.join(':'), args: args };
-				const response = await sendEduBaseApiRequest(method, (apiUrl || EDUBASE_API_URL) + '/' + request.endpoint, expandCustomFields(request.args), effectiveAuth);
-
-				/* Nothing had to be changed: a success for the model, but the SDK only accepts a result without the structured content of the output schema if it is flagged as an error */
-				if (response === EDUBASE_API_NOT_MODIFIED) {
-					const described = !isEmptyObjectSchema(tool.outputSchema) && EDUBASE_OUTPUT_SCHEMAS != 'off';
-					return {
-						content: [{ type: 'text', text: 'Nothing was changed in EduBase, as the requested values are already set (or there was nothing to do). This is not a failure, do not retry.' }],
-						...(described ? {} : withStructuredContent({})),
-						isError: described,
-					};
-				}
-
-				/* Return response (with links to the contents in EduBase) */
-				const links = getContentLinks(name, args, response, siteUrl);
-				if (isEmptyObjectSchema(tool.outputSchema)) {
-					/* Endpoint with empty output schema */
-					return {
-						content: [{ type: 'text', text: '{}' }, ...links],
-						...withStructuredContent({}),
-						isError: false,
-					};
-				} else if (response.length == 0) {
-					/* Endpoint without response */
-					return {
-						content: [{ type: 'text', text: 'Success.' }, ...links],
-						isError: false,
-					};
-				}
-				else if (typeof response != 'object') {
-					/* Response should be an object (hash or list) at this point */
-					throw new Error('Invalid response');
-				}
-				else
-				{
-					/* Return response (schema will be validated automatically) */
-					return {
-						content: [{ type: 'text', text: JSON.stringify(response) }, ...links],
-						...withStructuredContent(response),
-						isError: false,
-					};
-				}
-			} catch (error) {
-				/* Request failed */
-				return {
-					content: [{
-						type: 'text',
-						text: `${error instanceof Error ? error.message : String(error)}`,
-					}],
-					isError: true,
-				};
-			}
-		});
-		registeredToolsets.set(tool.toolset, [...(registeredToolsets.get(tool.toolset) || []), { name: tool.name, tool: registeredTool }]);
+			...(toolOptions.search ? { _meta: { 'anthropic/alwaysLoad': true } } : {}),
+		}, async (args: any, ctx: any): Promise<CallToolResult> => callApiTool(tool, args, ctx, true));
 	});
-
-	if (toolOptions.dynamic) {
-		/* Dynamic toolsets: only the always enabled toolsets are available at the start, the others are enabled on demand (clients are notified about the changed tool list) */
-		const enabledToolsets = new Set<EduBaseToolset>(EDUBASE_TOOLSETS_ALWAYS_ENABLED);
-		const availableToolsets = [...registeredToolsets.keys()].filter((toolset) => !enabledToolsets.has(toolset));
-		availableToolsets.forEach((toolset) => registeredToolsets.get(toolset)!.forEach(({ tool }) => tool.disable()));
-		server.registerTool('edubase_list_toolsets', {
-			description: 'List the EduBase toolsets available in this session, with what they cover, whether they are enabled and their tools. Enable a toolset with edubase_enable_toolsets before using its tools.',
+	if (toolOptions.search && tools.length > 0) {
+		/* Tool search mode: the tools are not listed, they are found with the search tool and run with the execute tool of their risk tier (the list never changes, so this works with every client) */
+		const toolsets = [...new Set(tools.map((tool) => tool.toolset))];
+		const tiers = EDUBASE_TOOL_TIERS.filter((tier) => tools.some((tool) => getToolTier(tool) == tier));
+		const executeTools = tiers.map((tier) => getExecuteToolName(tier)).join(', ');
+		/* Clients with their own tool search should not hide these as well */
+		const meta = { 'anthropic/alwaysLoad': true };
+		server.registerTool(EDUBASE_SEARCH_TOOL, {
+			description: `Find the EduBase tools for a task: search with keywords (e.g. "exam results export", "add users to class") or with tool names, optionally within a toolset. Returns the best matches with their descriptions and input schemas, and the execute tool each of them has to be run with (${executeTools}). Search before running a tool for the first time, its arguments have to match the returned input schema. Toolsets: ` + toolsets.map((toolset) => `${toolset} (${getToolsetSummary(toolset)})`).join('; ') + '.',
+			inputSchema: z.object({
+				query: z.string().optional().describe('keywords of the task or the content (e.g. "create exam", "organization members"), or exact tool names, can be left empty with a toolset to list its tools'),
+				toolset: z.enum(toolsets as [EduBaseToolset, ...EduBaseToolset[]]).optional().describe('only search the tools of this toolset'),
+				limit: z.number().int().min(1).max(10).optional().describe('number of tools returned with their input schemas (default: 5, fewer if they are large)'),
+			}),
 			outputSchema: withOutputSchema(z.object({
-				toolsets: z.array(z.object({
-					toolset: z.string().describe('toolset name'),
-					description: z.string().describe('what the toolset covers'),
-					enabled: z.boolean().describe('the tools of the toolset are available'),
-					tools: z.array(z.string()).describe('names of the tools in the toolset'),
-				})),
+				tools: z.array(z.object({
+					name: z.string().describe('tool name, pass it to the execute tool'),
+					description: z.string().describe('what the tool does'),
+					execute: z.string().describe('the execute tool running this tool'),
+					input: z.record(z.string(), z.unknown()).describe('JSON Schema of the arguments of the tool'),
+				})).describe('the best matches'),
+				more: z.array(z.string()).optional().describe('names of the further matches, search for a name to get its details'),
 			})),
 			annotations: {
-				title: 'List EduBase toolsets',
+				title: 'Find EduBase tools',
 				readOnlyHint: true,
 				destructiveHint: false,
 				idempotentHint: true,
 				openWorldHint: false,
 			},
-		}, async (): Promise<CallToolResult> => {
-			const toolsets = [...registeredToolsets.entries()].map(([toolset, tools]) => ({
-				toolset: toolset,
-				description: getToolsetSummary(toolset),
-				enabled: enabledToolsets.has(toolset),
-				tools: tools.map(({ name }) => name),
-			}));
+			_meta: meta,
+		}, async ({ query, toolset, limit }: { query?: string; toolset?: EduBaseToolset; limit?: number }): Promise<CallToolResult> => {
+			const matches = searchTools(tools.filter((tool) => !toolset || tool.toolset == toolset), query || '');
+
+			/* Detail the best matches until the result gets too large for the context of the model, name the rest */
+			const detailed: ReturnType<typeof describeTool>[] = [];
+			let size = 0;
+			for (const tool of matches.slice(0, limit || 5)) {
+				const details = describeTool(tool);
+				size += JSON.stringify(details).length;
+				if (detailed.length > 0 && size > EDUBASE_SEARCH_RESULT_BUDGET) {
+					break;
+				}
+				detailed.push(details);
+			}
+			const more = matches.slice(detailed.length).map((tool) => tool.name);
+			const result = {
+				tools: detailed,
+				...(more.length > 0 ? { more: more.slice(0, 12) } : {}),
+			};
 			return {
-				content: [{ type: 'text', text: JSON.stringify({ toolsets }) }],
-				...withStructuredContent({ toolsets }),
+				content: [{ type: 'text', text: (matches.length > 0) ? JSON.stringify(result) : `No EduBase tool matches "${query || ''}". Search with other keywords, or list the tools of a toolset by leaving the query empty: ${toolsets.join(', ')}.` }],
+				...withStructuredContent(result),
 				isError: false,
 			};
 		});
-		if (availableToolsets.length > 0) {
-			server.registerTool('edubase_enable_toolsets', {
-				description: 'Enable EduBase toolsets for this session, making their tools available. Only the file upload tools are enabled at the start, enable the toolsets needed for the task (see edubase_list_toolsets).',
+		tiers.forEach((tier) => {
+			const name = getExecuteToolName(tier);
+			server.registerTool(name, {
+				description: {
+					read: `Run an EduBase tool that only reads data (or generates a download link). Find the tool and its input schema with ${EDUBASE_SEARCH_TOOL} first, only the tools it marks with ${name} can be run here.`,
+					write: `Run an EduBase tool that creates or changes data. Find the tool and its input schema with ${EDUBASE_SEARCH_TOOL} first, only the tools it marks with ${name} can be run here.`,
+					destructive: `Run an EduBase tool making a change that cannot be undone: deleting or archiving, transferring ownership, starting a new exam round or rotating integration keys. Confirm with the user first. Find the tool and its input schema with ${EDUBASE_SEARCH_TOOL} first, only the tools it marks with ${name} can be run here.`,
+				}[tier],
 				inputSchema: z.object({
-					toolsets: z.array(z.enum(availableToolsets as [EduBaseToolset, ...EduBaseToolset[]])).min(1).describe('toolsets to enable'),
+					tool: z.string().describe(`name of the tool, as returned by ${EDUBASE_SEARCH_TOOL}`),
+					arguments: z.record(z.string(), z.unknown()).optional().describe('arguments of the tool, an object matching its input schema'),
 				}),
-				outputSchema: withOutputSchema(z.object({
-					enabled: z.array(z.string()).describe('the enabled toolsets'),
-					tools: z.array(z.string()).describe('names of the tools that became available'),
-				})),
 				annotations: {
-					title: 'Enable EduBase toolsets',
-					readOnlyHint: true,
-					destructiveHint: false,
-					idempotentHint: true,
-					openWorldHint: false,
+					title: { read: 'Read from EduBase', write: 'Change in EduBase', destructive: 'Delete or irreversibly change in EduBase' }[tier],
+					readOnlyHint: tier == 'read',
+					destructiveHint: tier == 'destructive',
+					idempotentHint: tier == 'read',
+					openWorldHint: true,
 				},
-			}, async ({ toolsets }: { toolsets: EduBaseToolset[] }): Promise<CallToolResult> => {
-				const tools: string[] = [];
-				toolsets.filter((toolset) => !enabledToolsets.has(toolset)).forEach((toolset) => {
-					enabledToolsets.add(toolset);
-					registeredToolsets.get(toolset)!.forEach(({ name, tool }) => {
-						tool.enable();
-						tools.push(name);
-					});
-				});
-				const result = { enabled: [...enabledToolsets], tools: tools };
-				return {
-					content: [{ type: 'text', text: JSON.stringify(result) }],
-					...withStructuredContent(result),
-					isError: false,
-				};
+				_meta: meta,
+			}, async ({ tool: toolName, arguments: toolArguments }: { tool: string; arguments?: Record<string, unknown> }, ctx: any): Promise<CallToolResult> => {
+				const failed = (text: string): CallToolResult => ({ content: [{ type: 'text', text }], isError: true });
+
+				/* Only the tools of this risk tier can be run, so the annotations of the execute tool hold for every call */
+				const tool = tools.find((item) => item.name == toolName.trim());
+				if (!tool) {
+					const similar = searchTools(tools, toolName.replace(/^edubase_/, '').replace(/_/g, ' ')).slice(0, 5).map((item) => item.name);
+					return failed(`Unknown tool: ${toolName}.` + (similar.length > 0 ? ` Similar tools: ${similar.join(', ')}.` : '') + ` Find tools with ${EDUBASE_SEARCH_TOOL}.` + (toolOptions.readOnly ? ' The server runs in read-only mode, tools changing data are not available.' : ''));
+				}
+				if (getToolTier(tool) != tier) {
+					return failed(`${tool.name} has to be run with ${getExecuteToolName(getToolTier(tool))}, not with ${name}.`);
+				}
+
+				/* Check the arguments against the input schema of the tool (as the SDK does for the listed tools) */
+				const parsed = await (tool.inputSchema as z.ZodType).safeParseAsync(toolArguments ?? {});
+				if (!parsed.success) {
+					return failed(`Invalid arguments for ${tool.name}:\n${z.prettifyError(parsed.error)}\nCheck the input schema of the tool with ${EDUBASE_SEARCH_TOOL} (query: ${tool.name}).`);
+				}
+				return callApiTool(tool, parsed.data ?? {}, ctx, false);
 			});
-		}
+		});
 	}
 
 	return server;

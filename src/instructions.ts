@@ -1,4 +1,4 @@
-import { EDUBASE_TOOLSET_NAMES, EDUBASE_TOOLSETS_ALWAYS_ENABLED, EduBaseToolset, selectTools } from "./tools.js";
+import { EDUBASE_TOOLSET_NAMES, EduBaseToolset, selectTools } from "./tools.js";
 
 /* Toolset guides: what a toolset covers, and the notes telling its similar tools apart (they help clients that only show the tool names until a tool is searched for) */
 type EduBaseToolsetGuide = {
@@ -87,7 +87,7 @@ export function getToolsetSummary(toolset: EduBaseToolset): string {
 
 /* Server instructions (sent to the client once during initialization, so shared knowledge does not have to be repeated in every tool description)
  * Clients cut them off: Claude Code reads 4096 characters (2048 in its older versions and in the Claude desktop app), so they have to stay shorter than that with every toolset enabled, and the sections are ordered by how much a missing one would hurt */
-export function getServerInstructions(toolsets: EduBaseToolset[], readOnly: boolean, dynamic: boolean = false): string {
+export function getServerInstructions(toolsets: EduBaseToolset[], readOnly: boolean, search: boolean = false): string {
 	const selected = selectTools(toolsets, readOnly);
 	const enabled = EDUBASE_TOOLSET_NAMES.filter((toolset) => selected.some((tool) => tool.toolset == toolset));
 	const available = new Set(selected.map((tool) => tool.name));
@@ -102,15 +102,15 @@ When talking to the user, always call this integration and the data it reaches "
 	/* Describe the limited configuration first, so missing tools are not searched for */
 	const disabled = EDUBASE_TOOLSET_NAMES.filter((toolset) => !toolsets.includes(toolset));
 	const limits: string[] = [];
-	if (dynamic) {
-		/* The toolsets mean nothing to the model unless it has to enable them, so they are only listed here */
-		limits.push('Toolsets are enabled on demand: only the file upload tools are available at the start. Enable the toolsets needed for the task with edubase_enable_toolsets before using their tools, and check the enabled toolsets with edubase_list_toolsets: ' + enabled.filter((toolset) => !EDUBASE_TOOLSETS_ALWAYS_ENABLED.includes(toolset)).map((toolset) => `${toolset} (${EDUBASE_TOOLSET_GUIDES[toolset].summary})`).join('; ') + '.');
+	if (search && selected.length > 0) {
+		/* The tools are not listed, so the model has to know what can be searched for */
+		limits.push('Most tools are not listed: find them with edubase_search_tools (keywords or tool names), then run each with the execute tool it returns. Listed tools are called directly.');
 	}
 	if (readOnly) {
 		limits.push('The server runs in read-only mode: only tools that read data are available, nothing can be created, modified or deleted in this session. Tell the user if a request needs changes.');
 	}
 	if (disabled.length > 0) {
-		limits.push(`Tools of the other toolsets (${disabled.join(', ')}) are not available in this session.`);
+		limits.push(`Disabled toolsets, their tools are not available in this session: ${disabled.join(', ')}.`);
 	}
 	if (limits.length > 0) {
 		sections.push(`## Configuration\n\n${limits.join('\n')}`);

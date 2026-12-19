@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { ElicitRequestSchema, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
 const SERVER = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 
@@ -18,6 +18,10 @@ const BUDGET = {
 	toolsListSizeWithoutOutputSchemas: 181_900,
 	toolsListSizeWithOutputSchemas: 339_500,
 	toolSize: 20_000,
+	/* Tool search mode: the tool list, and a search result with the details of the matching tools */
+	searchToolsCount: 14,
+	searchToolsListSize: 15_500,
+	searchResultSize: 14_000,
 	/* Claude Code cuts the server instructions at 4096 characters, its older versions and the Claude desktop app at 2048 */
 	instructionsSize: 4_096,
 	instructionsHeadSize: 2_048,
@@ -160,7 +164,7 @@ const PROMPT_EXAMPLES = {
 
 test('instructions keep what matters before the point clients cut them at', async () => {
 	/* The limited configuration has to be known even by the clients reading the least */
-	for (const [env, pattern] of [[{ EDUBASE_DYNAMIC_TOOLSETS: 'true' }, /edubase_enable_toolsets/], [{ EDUBASE_READONLY: 'true' }, /read-only mode/], [{ EDUBASE_TOOLSETS: 'tags' }, /not available in this session/]]) {
+	for (const [env, pattern] of [[{ EDUBASE_TOOL_SEARCH: 'true' }, /edubase_search_tools/], [{ EDUBASE_READONLY: 'true' }, /read-only mode/], [{ EDUBASE_TOOLSETS: 'tags' }, /not available in this session/]]) {
 		const client = await connect(env);
 		try {
 			assert.match(client.getInstructions().slice(0, BUDGET.instructionsHeadSize), pattern);
@@ -169,12 +173,14 @@ test('instructions keep what matters before the point clients cut them at', asyn
 		}
 	}
 
-	/* Dynamic toolsets are described for choosing the ones to enable */
-	const client = await connect({ EDUBASE_DYNAMIC_TOOLSETS: 'true' });
-	try {
-		assert.match(client.getInstructions().slice(0, BUDGET.instructionsHeadSize), /organizations \(organizations, their members/);
-	} finally {
-		await client.close();
+	/* The notices of the modes are added to the instructions, which still have to fit (the notes of the disabled toolsets are left out, so disabling the ones without notes is the longest) */
+	for (const env of [{ EDUBASE_TOOL_SEARCH: 'true' }, { EDUBASE_TOOL_SEARCH: 'true', EDUBASE_TOOLSETS: 'questions,quizzes,exams,results,users,classes,organizations,tags,permissions' }, { EDUBASE_TOOL_SEARCH: 'true', EDUBASE_READONLY: 'true' }]) {
+		const client = await connect(env);
+		try {
+			assert.ok(client.getInstructions().length <= BUDGET.instructionsSize, `instructions are ${client.getInstructions().length} characters with ${JSON.stringify(env)}`);
+		} finally {
+			await client.close();
+		}
 	}
 });
 
@@ -350,29 +356,209 @@ test('toolsets limit the tools and reject unknown names', async () => {
 	assert.equal(code, 1, 'unknown toolsets should stop the server');
 });
 
-test('dynamic toolsets are enabled on demand', async () => {
-	const client = await connect({ EDUBASE_DYNAMIC_TOOLSETS: 'true' });
-	try {
-		const initial = (await listTools(client)).map((tool) => tool.name);
-		assert.ok(initial.includes('edubase_list_toolsets'));
-		assert.ok(initial.includes('edubase_enable_toolsets'));
-		assert.ok(!initial.includes('edubase_get_exams'), 'toolsets should be disabled at the start');
-		assert.ok(initial.length < 15, `${initial.length} tools are listed at the start`);
+/* Searches of the tool search mode with the tool expected as the best match */
+const SEARCH_EXAMPLES = {
+	'who am I': 'edubase_get_user_me',
+	'list my exams': 'edubase_get_exams',
+	'create a new exam': 'edubase_post_exam',
+	'add students to an exam': 'edubase_post_exam_users',
+	'export exam results to excel': 'edubase_post_exam_results_export',
+	'results of a user in an exam': 'edubase_get_exam_results_user',
+	'upload an image': 'edubase_post_filebin_upload',
+	'add questions to a quiz set': 'edubase_post_quiz_questions',
+	'list quizzes': 'edubase_get_quizes',
+	'members of a class': 'edubase_get_class_members',
+	'organization departments': 'edubase_get_organization_departments',
+	'delete an exam': 'edubase_delete_exam',
+	'change exam time limit': 'edubase_post_exam_settings',
+	'give a teacher permission to an exam': 'edubase_post_content_permission',
+	'generate exam accounts': 'edubase_post_exam_users_generate',
+	'start a new round': 'edubase_post_exam_round',
+	'publish journey': 'edubase_post_exam_journey_publish',
+	'create webhook': 'edubase_post_organization_webhook',
+	'rotate api keys': 'edubase_post_integration_keys',
+	'reschedule exam': 'edubase_patch_exam',
+	'pause the exam': 'edubase_post_exam_status',
+	'job roles': 'edubase_get_organization_jobs',
+	'transfer exam to another owner': 'edubase_post_content_transfer',
+};
 
-		const changed = new Promise((resolve) => client.setNotificationHandler(ToolListChangedNotificationSchema, resolve));
-		const result = await client.callTool({ name: 'edubase_enable_toolsets', arguments: { toolsets: ['exams'] } });
+test('tool search mode lists a few tools and finds the rest', async () => {
+	const all = await connect();
+	const client = await connect({ EDUBASE_TOOL_SEARCH: 'true' });
+	const search = async (args) => {
+		const result = await client.callTool({ name: 'edubase_search_tools', arguments: args });
 		assert.ok(!result.isError, JSON.stringify(result.content));
-		assert.ok(JSON.parse(result.content[0].text).tools.includes('edubase_get_exams'));
-		await changed;
+		return { ...result.structuredContent, text: result.content[0].text };
+	};
+	try {
+		/* The list is small and never changes */
+		const tools = await listTools(client);
+		const listed = tools.map((tool) => tool.name);
+		const size = JSON.stringify(tools).length;
+		assert.ok(tools.length <= BUDGET.searchToolsCount, `${tools.length} tools are listed`);
+		assert.ok(size <= BUDGET.searchToolsListSize, `tool list is ${size} characters`);
+		for (const name of ['edubase_search_tools', 'edubase_execute_read', 'edubase_execute_write', 'edubase_execute_destructive', 'edubase_get_user_me', 'edubase_get_exams']) {
+			assert.ok(listed.includes(name), `${name} is not listed`);
+		}
+		assert.ok(!listed.includes('edubase_post_exam'));
+		assert.equal(tools.find((tool) => tool.name == 'edubase_execute_read').annotations.readOnlyHint, true);
+		assert.equal(tools.find((tool) => tool.name == 'edubase_execute_write').annotations.destructiveHint, false);
+		assert.equal(tools.find((tool) => tool.name == 'edubase_execute_destructive').annotations.destructiveHint, true);
 
-		const enabled = (await listTools(client)).map((tool) => tool.name);
-		assert.ok(enabled.includes('edubase_get_exams'));
-		assert.ok(!enabled.includes('edubase_get_users'), 'only the requested toolsets should be enabled');
+		/* Every tool of the full list can be found by its name, with its input schema and the execute tool of its risk */
+		const fixed = new Set(['edubase_mcp_reference', 'edubase_mcp_server_version', 'edubase_mcp_server_api', 'edubase_filebin']);
+		for (const tool of (await listTools(all)).filter((tool) => !fixed.has(tool.name))) {
+			const found = await search({ query: tool.name });
+			assert.deepEqual(found.tools.map((item) => item.name), [tool.name]);
+			assert.equal(found.tools[0].description, tool.description);
+			assert.deepEqual(found.tools[0].input.properties ?? {}, tool.inputSchema.properties ?? {}, `${tool.name} has a different input schema`);
+			assert.deepEqual(found.tools[0].input.required ?? [], tool.inputSchema.required ?? []);
+			const expected = tool.annotations.readOnlyHint ? ['edubase_execute_read'] : (tool.annotations.destructiveHint ? ['edubase_execute_destructive'] : ['edubase_execute_write', 'edubase_execute_destructive']);
+			assert.ok(expected.includes(found.tools[0].execute), `${tool.name} is run with ${found.tools[0].execute}`);
+		}
+		for (const name of ['edubase_post_content_transfer', 'edubase_post_exam_round', 'edubase_post_integration_keys']) {
+			assert.equal((await search({ query: name })).tools[0].execute, 'edubase_execute_destructive', `${name} cannot be undone`);
+		}
 
-		const listed = await client.callTool({ name: 'edubase_list_toolsets', arguments: {} });
-		assert.equal(JSON.parse(listed.content[0].text).toolsets.find((toolset) => toolset.toolset == 'exams').enabled, true);
+		/* Keywords find the tool of the task, within a size the model can afford */
+		for (const [query, expected] of Object.entries(SEARCH_EXAMPLES)) {
+			const found = await search({ query });
+			assert.equal(found.tools[0].name, expected, `"${query}" finds ${found.tools.map((item) => item.name).join(', ')}`);
+			assert.ok(found.tools.length <= 5);
+			assert.ok(found.text.length <= BUDGET.searchResultSize, `the result of "${query}" is ${found.text.length} characters`);
+		}
+
+		/* Toolsets narrow the search, and list their tools without a query */
+		const metrics = await search({ toolset: 'metrics' });
+		assert.deepEqual(metrics.tools.map((item) => item.name), ['edubase_post_metrics_custom']);
+		const classes = await search({ query: 'members', toolset: 'classes', limit: 2 });
+		assert.equal(classes.tools.length, 2);
+		assert.ok([...classes.tools.map((item) => item.name), ...classes.more].every((name) => name.includes('class')));
+		assert.ok(classes.more.length > 0);
+
+		/* Nothing found: what to do next */
+		const nothing = await search({ query: 'xyzzy' });
+		assert.deepEqual(nothing.tools, []);
+		assert.match(nothing.text, /No EduBase tool matches.*organizations/);
+
+		/* Prompts name tools that are not listed */
+		const prompt = await client.getPrompt({ name: 'edubase_prompt_copy_exam', arguments: PROMPT_EXAMPLES.edubase_prompt_copy_exam });
+		assert.match(prompt.messages[0].content.text, /^The tools named below are not listed.*edubase_search_tools/);
+	} finally {
+		await all.close();
+		await client.close();
+	}
+
+	/* Read-only mode and toolsets apply to the searched tools as well */
+	const limited = await connect({ EDUBASE_TOOL_SEARCH: 'true', EDUBASE_READONLY: 'true', EDUBASE_TOOLSETS: 'exams' });
+	try {
+		const listed = (await listTools(limited)).map((tool) => tool.name);
+		assert.ok(listed.includes('edubase_execute_read'));
+		assert.ok(!listed.includes('edubase_execute_write') && !listed.includes('edubase_execute_destructive') && !listed.includes('edubase_get_quizes'));
+		const found = await limited.callTool({ name: 'edubase_search_tools', arguments: { query: 'exam users quiz' } });
+		const names = [...found.structuredContent.tools.map((item) => item.name), ...(found.structuredContent.more || [])];
+		assert.ok(names.includes('edubase_get_exam_users'));
+		assert.ok(names.every((name) => name.startsWith('edubase_get_exam') || name == 'edubase_post_exam_results_export' || name == 'edubase_post_exam_report' || name == 'edubase_post_filebin_upload'), names.join(', '));
+		const refused = await limited.callTool({ name: 'edubase_execute_read', arguments: { tool: 'edubase_post_exam_users', arguments: { exam: 'EXAM', users: 'USER' } } });
+		assert.ok(refused.isError);
+		assert.match(refused.content[0].text, /Unknown tool.*read-only mode/);
+	} finally {
+		await limited.close();
+	}
+});
+
+test('tool search mode runs the tools with the execute tool of their risk', async () => {
+	const { api, requests, url, site } = await startApi({ 'exam': { exam: 'EXAM', name: 'Photosynthesis' }, 'exams': { exams: [{ exam: 'EXAM', title: 'Photosynthesis', active: true }] } });
+	const client = await connect({ EDUBASE_API_URL: url, EDUBASE_TOOL_SEARCH: 'true' }, { elicitation: {} });
+	const asked = [];
+	let answer = { action: 'accept', content: { confirm: true } };
+	client.setRequestHandler(ElicitRequestSchema, async (request) => {
+		asked.push(request.params);
+		return answer;
+	});
+	const sent = () => requests.map(({ method, endpoint }) => `${method} ${endpoint}`);
+	try {
+		/* Reading: the response of the API as text, with the link of the content */
+		const read = await client.callTool({ name: 'edubase_execute_read', arguments: { tool: 'edubase_get_exam', arguments: { exam: 'EXAM' } } });
+		assert.ok(!read.isError, JSON.stringify(read.content));
+		assert.deepEqual(JSON.parse(read.content[0].text), { exam: 'EXAM', name: 'Photosynthesis' });
+		assert.equal(read.structuredContent, undefined);
+		assert.ok(read.content.some((item) => item.type == 'resource_link' && item.uri.startsWith(site)), JSON.stringify(read.content));
+		assert.deepEqual(requests[0].query, { exam: 'EXAM' });
+
+		/* Writing: arguments are sent as the listed tool would send them (routed by the content type here) */
+		const written = await client.callTool({ name: 'edubase_execute_write', arguments: { tool: 'edubase_post_content_tag', arguments: { type: 'exam', content: 'EXAM', tag: 'TAG' } } });
+		assert.ok(!written.isError, JSON.stringify(written.content));
+		assert.deepEqual(sent(), ['GET exam', 'POST exam:tag']);
+		assert.deepEqual(requests[1].body, { exam: 'EXAM', tag: 'TAG' });
+
+		/* Tools without arguments, and core tools called directly */
+		assert.ok(!(await client.callTool({ name: 'edubase_execute_read', arguments: { tool: 'edubase_get_user_me' } })).isError);
+		assert.ok(!(await client.callTool({ name: 'edubase_get_exams', arguments: { search: 'photo' } })).isError);
+		assert.deepEqual(sent().slice(2), ['GET user:me', 'GET exams']);
+
+		/* A tool of another risk tier is refused, so the annotations of the execute tools hold */
+		const count = requests.length;
+		for (const [execute, tool, expected] of [['edubase_execute_read', 'edubase_post_exam_users', 'edubase_execute_write'], ['edubase_execute_write', 'edubase_delete_exam', 'edubase_execute_destructive'], ['edubase_execute_write', 'edubase_post_exam_round', 'edubase_execute_destructive'], ['edubase_execute_destructive', 'edubase_get_exam', 'edubase_execute_read']]) {
+			const refused = await client.callTool({ name: execute, arguments: { tool, arguments: { exam: 'EXAM', users: 'USER' } } });
+			assert.ok(refused.isError);
+			assert.match(refused.content[0].text, new RegExp(`${tool} has to be run with ${expected}`));
+		}
+
+		/* Unknown tools and invalid arguments are explained, nothing is sent */
+		const unknown = await client.callTool({ name: 'edubase_execute_read', arguments: { tool: 'edubase_get_exam_members', arguments: { exam: 'EXAM' } } });
+		assert.ok(unknown.isError);
+		assert.match(unknown.content[0].text, /Unknown tool: edubase_get_exam_members\. Similar tools: .*edubase_get_exam_users/);
+		const invalid = await client.callTool({ name: 'edubase_execute_write', arguments: { tool: 'edubase_post_exam_users', arguments: { exam: 'EXAM' } } });
+		assert.ok(invalid.isError);
+		assert.match(invalid.content[0].text, /Invalid arguments for edubase_post_exam_users[\s\S]*users[\s\S]*edubase_search_tools/);
+		assert.equal(requests.length, count);
+
+		/* Changes that cannot be undone are confirmed by the user */
+		answer = { action: 'accept', content: { confirm: false } };
+		const declined = await client.callTool({ name: 'edubase_execute_destructive', arguments: { tool: 'edubase_delete_exam', arguments: { exam: 'EXAM' } } });
+		assert.ok(declined.isError);
+		assert.match(asked[asked.length - 1].message, /exam: EXAM/);
+		assert.equal(requests.length, count, 'the exam was deleted without confirmation');
+		answer = { action: 'accept', content: { confirm: true } };
+		const deleted = await client.callTool({ name: 'edubase_execute_destructive', arguments: { tool: 'edubase_delete_exam', arguments: { exam: 'EXAM' } } });
+		assert.ok(!deleted.isError, JSON.stringify(deleted.content));
+		assert.deepEqual(sent().slice(count), ['DELETE exam']);
 	} finally {
 		await client.close();
+		api.close();
+	}
+
+	/* Calls changing nothing are plain successes here, as the execute tools have no output schema */
+	const unchanged = createServer((req, res) => {
+		req.resume();
+		req.on('end', () => res.writeHead(304).end());
+	});
+	unchanged.listen(0, '127.0.0.1');
+	await once(unchanged, 'listening');
+	const other = await connect({ EDUBASE_API_URL: `http://127.0.0.1:${unchanged.address().port}/api`, EDUBASE_TOOL_SEARCH: 'true' });
+	try {
+		const result = await other.callTool({ name: 'edubase_execute_write', arguments: { tool: 'edubase_post_exam_settings', arguments: { exam: 'EXAM', archive: true } } });
+		assert.ok(!result.isError, JSON.stringify(result.content));
+		assert.match(result.content[0].text, /Nothing was changed/);
+	} finally {
+		await other.close();
+		unchanged.close();
+	}
+});
+
+test('the removed dynamic toolsets mode is reported at startup', async () => {
+	const child = spawn(process.execPath, [SERVER], { env: { PATH: process.env.PATH, EDUBASE_API_URL: 'http://127.0.0.1:9/api', EDUBASE_API_APP: 'app', EDUBASE_API_KEY: 'secret', EDUBASE_DYNAMIC_TOOLSETS: 'true' }, stdio: ['pipe', 'ignore', 'pipe'] });
+	let output = '';
+	child.stderr.on('data', (chunk) => output += chunk);
+	try {
+		for (let i = 0; i < 50 && !output.includes('listening'); i++) {
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+		assert.match(output, /EDUBASE_DYNAMIC_TOOLSETS is not supported anymore.*EDUBASE_TOOL_SEARCH/);
+	} finally {
+		child.kill();
 	}
 });
 
@@ -558,6 +744,25 @@ test('HTTP mode rejects invalid Smithery configuration and applies session optio
 		const names = JSON.parse(data.slice(6)).result.tools.map((tool) => tool.name);
 		assert.ok(names.includes('edubase_post_metrics_custom'));
 		assert.ok(!names.includes('edubase_get_exams'));
+
+		/* Tool search mode is turned on by the session configuration, a header or a query parameter */
+		const listNames = async (query, headers = {}) => {
+			const response = await initialize(query, headers);
+			const id = response.headers.get('mcp-session-id');
+			await response.text();
+			const tools = await fetch(`${base}/mcp${query}`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'mcp-session-id': id, ...headers },
+				body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/list' }),
+			});
+			const line = (await tools.text()).split('\n').find((line) => line.startsWith('data: '));
+			return JSON.parse(line.slice(6)).result.tools.map((tool) => tool.name);
+		};
+		for (const [query, headers] of [[`?config=${encodeURIComponent(Buffer.from(JSON.stringify({ edubaseToolSearch: true })).toString('base64'))}`, {}], ['?tool_search=true', {}], ['', { 'EduBase-Mcp-Tool-Search': 'true' }]]) {
+			const searched = await listNames(query, headers);
+			assert.ok(searched.includes('edubase_search_tools') && !searched.includes('edubase_post_exam'), `tool search mode is not applied with ${query || JSON.stringify(headers)}`);
+		}
+		assert.ok(!(await listNames('')).includes('edubase_search_tools'));
 
 		/* Content resources are turned off by the session configuration */
 		const listTemplates = async (sessionConfig) => {

@@ -36,7 +36,7 @@ const SMITHERY = {
             apiKey: getString(values, 'edubaseApiKey'),
             toolsets: getString(values, 'edubaseToolsets'),
             readOnly: getBoolean(values, 'edubaseReadOnly'),
-            dynamic: getBoolean(values, 'edubaseDynamicToolsets'),
+            search: getBoolean(values, 'edubaseToolSearch'),
             contentResources: getBoolean(values, 'edubaseContentResources'),
         };
     },
