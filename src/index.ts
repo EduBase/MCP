@@ -385,6 +385,16 @@ function createMcpServer(apiUrl: string | null = null, authentication: EduBaseAu
 				const request = tool.request ? tool.request(args) : { endpoint: endpoint.join(':'), args: args };
 				const response = await sendEduBaseApiRequest(method, (apiUrl || EDUBASE_API_URL) + '/' + request.endpoint, expandCustomFields(request.args), effectiveAuth);
 
+				/* Nothing had to be changed: a success for the model, but the SDK only accepts a result without the structured content of the output schema if it is flagged as an error */
+				if (response === EDUBASE_API_NOT_MODIFIED) {
+					const described = !isEmptyObjectSchema(tool.outputSchema) && EDUBASE_OUTPUT_SCHEMAS != 'off';
+					return {
+						content: [{ type: 'text', text: 'Nothing was changed in EduBase, as the requested values are already set (or there was nothing to do). This is not a failure, do not retry.' }],
+						...(described ? {} : withStructuredContent({})),
+						isError: described,
+					};
+				}
+
 				/* Return response (with links to the contents in EduBase) */
 				const links = getContentLinks(name, args, response, siteUrl);
 				if (isEmptyObjectSchema(tool.outputSchema)) {
@@ -585,6 +595,8 @@ async function validateEduBaseBearer(bearer: string, apiUrl: string): Promise<bo
 
 /* EduBase API requests */
 type EduBaseAuthentication = { app?: string; secret?: string; bearer?: string };
+/* Returned instead of the response of the calls that changed nothing (HTTP 304) */
+const EDUBASE_API_NOT_MODIFIED = Symbol('EduBase API: not modified');
 class EduBaseAuthError extends Error {
 	constructor(message: string) { super(message); this.name = 'EduBaseAuthError'; }
 }
@@ -634,8 +646,17 @@ async function sendEduBaseApiRequest(method: string, endpoint: string, data: obj
 		body: (method != 'GET' ? JSON.stringify(data) : undefined),
 		headers: headers
 	});
+	if (response.status == 304) {
+		/* The call would change nothing (documented as a success without content) */
+		return EDUBASE_API_NOT_MODIFIED;
+	}
 	if (!response.ok) {
-		const detail = (response.statusText ? ` ${response.statusText}` : '') + (response.headers.has('EduBase-API-Error') ? ` (${response.headers.get('EduBase-API-Error')})` : '');
+		/* Describe the failure with the error message and the error code of the API (most failed calls share the 403 status, the code tells them apart) */
+		const errors = [response.headers.get('EduBase-API-Error'), response.headers.get('EduBase-API-Error-Code')].filter((value) => value);
+		let detail = (response.statusText ? ` ${response.statusText}` : '') + (errors.length > 0 ? ` (${errors.join(', code: ')})` : '');
+		if (response.status == 406 && response.headers.get('EduBase-API-Error') == 'Denied by policy') {
+			detail += '. The policy of this EduBase integration does not allow this call, only EduBase can change that on request. Do not retry, use another tool or tell the user';
+		}
 		if (response.status === 401 || response.status === 403) {
 			/* Drop cached "valid" state immediately so the next /mcp request triggers re-validation and returns a transport-level 401 + WWW-Authenticate, letting the MCP client refresh. */
 			if (authentication?.bearer)

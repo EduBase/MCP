@@ -30,7 +30,7 @@ export const EDUBASE_API_TOOLS_PLAYS = [
             successful: z.boolean().nullable().describe('attempt passed grading threshold (if applicable)'),
             questions: z.array(z.object({
                 index: z.string().describe('question index'),
-                id: z.string().nullable().optional().describe('external unique question identifier (if present)'),
+                id: z.string().nullable().optional().describe('external unique question identifier (only present if set)'),
                 question: z.string().describe('question identification string'),
                 time_answer: z.number().describe('number of seconds spent on question (if available)').optional(),
                 points_maximum: z.number().describe('maximum points'),
@@ -41,7 +41,7 @@ export const EDUBASE_API_TOOLS_PLAYS = [
     // DELETE /quiz:results:play - Archive or forget the result of a Quiz play
     {
         name: 'edubase_delete_quiz_results_play',
-        description: 'Archive or forget the result of a Quiz play. An exam result is archived: it disappears from the result lists and the reports of the exam, but it is kept and can be restored by adding the archived user back to the exam. A result outside of an exam is forgotten: the play is detached from the user and only kept for the statistics. Exam results can only be archived when archiving is enabled for the exam (see the archive setting of edubase_post_exam_settings), and only the current result of the user can be archived. Approved and certified results need forced archiving. Results outside of an exam can only be forgotten by administrators.',
+        description: 'Archive or forget the result of a Quiz play. An exam result is archived: it disappears from the result lists and the reports of the exam, but it is kept and can be restored by adding the archived user back to the exam. A result outside of an exam is forgotten: the play is detached from the user and only kept for the statistics. Exam results can only be archived when archiving is enabled for the exam (see the archive setting of edubase_post_exam_settings), and only the current result of the user can be archived. Approved and certified results need forced archiving. Archiving needs modify permission for the exam, which cannot be locked. Results outside of an exam can only be forgotten by administrators.',
         inputSchema: z.object({
             play: z.string().describe('Quiz play identification string'),
         }),
@@ -50,7 +50,7 @@ export const EDUBASE_API_TOOLS_PLAYS = [
     // GET /quiz:results:user - Get user results for a specific Quiz set
     {
         name: 'edubase_get_quiz_results_user',
-        description: "List the results (plays) of a user in a Quiz set, with times, points, validity and whether they passed the grading. Use edubase_get_quiz_results_play for the per-question details of a play.",
+        description: "List the results (plays) of a user in a Quiz set outside of exams, newest first, with times, points, validity and whether they passed the grading. Use edubase_get_quiz_results_play for the per-question details of a play. Needs reporting permission for the Quiz set.",
         inputSchema: z.object({
             quiz: z.string().describe('Quiz set identification string'),
             user: z.string().describe('user identification string'),
@@ -60,7 +60,7 @@ export const EDUBASE_API_TOOLS_PLAYS = [
                 play: z.string().describe('Quiz play identification string'),
                 user: z.string().describe('user identification string'),
                 time_start: z.string().describe('start time'),
-                time_end: z.string().describe('end time'),
+                time_end: z.string().nullable().describe('end time, null while in progress'),
                 questions_total: z.number().int().describe('total number of questions asked'),
                 questions_correct: z.number().int().describe('number of correctly answered questions'),
                 points_total: z.number().describe('total points'),
@@ -110,7 +110,7 @@ export const EDUBASE_API_TOOLS_PLAYS = [
     // GET /exam:results:user - Get user results for a specific exam
     {
         name: 'edubase_get_exam_results_user',
-        description: "List the results (attempts) of a user in an exam, with times, points, attempt index, validity and whether they passed the grading. Use edubase_get_quiz_results_play for the per-question details of an attempt.",
+        description: "List the results (attempts) of a user in an exam, newest first, with times, points, attempt index, validity and whether they passed the grading. Use edubase_get_quiz_results_play for the per-question details of an attempt. Needs reporting permission for the exam.",
         inputSchema: z.object({
             exam: z.string().describe('exam identification string'),
             user: z.string().describe('user identification string'),
@@ -120,7 +120,7 @@ export const EDUBASE_API_TOOLS_PLAYS = [
                 play: z.string().describe('Quiz play identification string'),
                 user: z.string().describe('user identification string'),
                 time_start: z.string().describe('start time'),
-                time_end: z.string().describe('end time'),
+                time_end: z.string().nullable().describe('end time, null while in progress'),
                 questions_total: z.number().int().describe('total number of questions asked'),
                 questions_correct: z.number().int().describe('number of correctly answered questions'),
                 points_total: z.number().describe('total points'),
@@ -134,13 +134,13 @@ export const EDUBASE_API_TOOLS_PLAYS = [
     // GET /exam:results:raw - Get raw results for a specific exam
     {
         name: 'edubase_get_exam_results_raw',
-        description: 'Get raw results for a specific exam. Only use this if very detailed results are needed! This endpoint returns raw results, including all answers given by the user. It is not meant to be displayed to the user. This might require additional permissions!',
+        description: 'Get the raw results of the examinees of an exam visible for the current user (only those with results), including every answer given. Only use this if very detailed results are needed, it is not meant to be displayed to the user. Needs an integration policy allowing it, the default policy does not.',
         inputSchema: z.object({
             exam: z.string().describe('exam identification string'),
         }),
         outputSchema: z.object({
             exam: z.string().describe('exam identification string'),
-            users: z.array(z.unknown()).describe('details of the user and their results'),
+            users: z.array(z.unknown()).describe('details of the users, their results and their status in the journeys of the exam'),
             questions: z.looseObject({}).describe('most important details about the questions asked'),
         }),
     },
@@ -200,10 +200,10 @@ export const EDUBASE_API_TOOLS_PLAYS = [
         description: 'Generate a download link for a report of an exam. The link is not authenticated, it can only be used once and expires in an hour. Only the examinees visible for the current user are included. Needs reporting permission for the exam.',
         inputSchema: z.object({
             exam: z.string().describe('exam identification string'),
-            report: z.string().describe('report identifier, listed by edubase_get_exam_report'),
+            report: z.string().describe('report identifier, listed by edubase_get_exam_report (tasks and tasks-answers need results in the current round)'),
             format: z.string().optional().describe('one of the formats of the report (default: the first)'),
-            round: z.number().int().optional().describe('number of the round, mandatory for results-round only'),
-            filters: EXAM_REPORT_FILTERS.optional().describe('only include the examinees matching the given user data, the same way as with edubase_post_exam_results_export (filterable reports only)'),
+            round: z.number().int().optional().describe('number of the round, mandatory for results-round and not used by the other reports'),
+            filters: EXAM_REPORT_FILTERS.optional().describe('only include the examinees matching the given user data, the same way as with edubase_post_exam_results_export (filterable reports only, not for results-round and results-summary)'),
             language: z.string().optional().describe('language of the report (default: the language of the user)'),
         }),
         outputSchema: z.object({
@@ -221,7 +221,7 @@ export const EDUBASE_API_TOOLS_PLAYS = [
     // GET /exam:certificates:user - Get (the latest) certificate details for a specific exam and user
     {
         name: 'edubase_get_exam_certificates_user',
-        description: 'Get (the latest) certificate details for a specific exam and user.',
+        description: 'Get the details of the latest certificate of a user for an exam: whether the result is eligible and certified, the serial number and the expiration. Needs reporting permission for the exam.',
         inputSchema: z.object({
             exam: z.string().describe('exam identification string'),
             user: z.string().describe('user identification string'),
@@ -239,7 +239,7 @@ export const EDUBASE_API_TOOLS_PLAYS = [
     // POST /exam:certificates:user:download - Generate download link for the latest user exam certificate
     {
         name: 'edubase_post_exam_certificates_user_download',
-        description: 'Generate download link for the latest user exam certificate. If a previous valid link exists, it will be returned instead.',
+        description: 'Generate a download link for the latest exam certificate of a user. If a previous valid link exists, it is returned instead. Needs reporting permission for the exam.',
         inputSchema: z.object({
             exam: z.string().describe('exam identification string'),
             user: z.string().describe('user identification string'),

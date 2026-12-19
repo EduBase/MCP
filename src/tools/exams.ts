@@ -145,7 +145,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 		inputSchema: z.object({
 			search: z.string().optional().describe('search string to filter results'),
 			active: z.boolean().nullable().optional().describe('optional filter to only include active exams (if true) or inactive exams (if false)'),
-			limit: z.number().int().optional().describe('limit number of results (default: 16)'),
+			limit: z.number().int().optional().describe('limit number of results (default: 16, maximum: 256)'),
 			page: z.number().int().optional().describe('page number (default: 1), not used in search mode!'),
 		}),
 		outputSchema: z.object({
@@ -188,12 +188,12 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 		name: 'edubase_post_exam',
 		description: "Create a new exam from an existing Quiz set. Exams are at the top level of the EduBase Quiz hierarchy and MUST be created from existing Quiz sets. They are time-constrained, secured assessment instances of Quiz sets.",
 		inputSchema: z.object({
-			language: z.string().optional().describe('desired exam language'),
-			title: z.string().describe('title of the exam'),
+			language: z.string().optional().describe('desired exam language (default: language of the user)'),
+			title: z.string().min(1).max(255).describe('title of the exam'),
 			id: z.string().min(1).max(64).optional().describe('external unique exam identifier'),
-			copy_settings: z.string().optional().describe('optional exam identification string to copy settings from'),
+			copy_settings: z.string().optional().describe('optional exam identification string to copy settings from (needs modify permission for it), its attached files, branding and learning materials are copied as well'),
 			keep_certificate_settings: z.boolean().optional().describe('whether to keep certificate settings from the copied exam (default: false)'),
-			type: z.enum(['exam', 'championship', 'homework', 'survey']).optional().describe('type of the exam (default: exam)'),
+			type: z.enum(['exam', 'championship', 'homework', 'survey']).optional().describe('type of the exam, championship and survey need special privileges (default: exam)'),
 			quiz: z.string().describe('the Quiz set (specified using the Quiz identification string) the exam is attached to'),
 			organization: z.string().optional().describe('organization identification string to assign the exam to, only an organization of the API application owner can be used, always the organization of the user for organizational members'),
 			start: z.string().describe('exam start time (in YYYY-MM-DD HH:ii:ss format)'),
@@ -207,7 +207,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 	// PATCH /exam - Update the details of an existing exam
 	{
 		name: 'edubase_patch_exam',
-		description: "Update the details of an existing exam: title, external identifier, language, description, organization, start and end times, and deadline. The start time can only be changed until the first result arrives. Use edubase_post_exam_settings to change its settings.",
+		description: "Update the details of an existing exam: title, external identifier, language, description, organization, start and end times, and deadline. The start time can only be changed until the first result arrives (except in the later rounds of an active exam), and the dates cannot be changed anymore once the exam has been closed for a year. Use edubase_post_exam_settings to change its settings.",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
 			title: z.string().min(1).max(255).optional().describe('title of the exam'),
@@ -249,7 +249,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 			freeze_round: z.boolean().describe('the current round of the exam is frozen, no new round can be started'),
 			archive: z.boolean().describe('the users who already have a result can be archived'),
 			grading: z.string().nullable().optional().describe('grading of the exam, the code of the grading preset in use, "custom" for a manually configured grading, or "none" when grading is disabled, null if the setting of the Quiz set is used (never returned for surveys)'),
-			grading_threshold: z.number().int().optional().describe('threshold of the grading in percentage (only present if a threshold is configured for the exam)'),
+			grading_threshold: z.number().optional().describe('threshold of the grading in percentage (only present if a threshold is configured for the exam)'),
 			view_results: z.enum(['after', 'always', 'datetime', 'datetime_blind', 'manual', 'none']).optional().describe('when the examinees can see their results (after: right after the test is submitted, until the end of the exam, always: any time during the exam period, the examinees can log back in to see their results, datetime: after the test is submitted, and again from the start of the results viewing period, datetime_blind: only in the results viewing period, the solutions and the details of the evaluation are hidden right after the test, manual: only after the result is published separately, test by test, none: never), never returned for surveys'),
 			view_results_start: z.string().nullable().optional().describe('start of the results viewing period (only present if view_results is datetime or datetime_blind)'),
 			view_results_identifier: z.string().nullable().optional().describe('label of the custom user data field the examinees can look up their results with (only present if view_results is datetime or datetime_blind)'),
@@ -291,17 +291,17 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 			roundtime: z.union([
 				z.number().int().min(0),
 				z.string().regex(/^(\d+|default)$/i),
-			]).optional().describe('time limit of a single question in seconds, overriding the setting of the Quiz set, only available for TURNS/MINI Quiz sets. Accepts a number or a numeric string, 0 if there is no time limit, or "default" if the setting of the Quiz set should be used'),
+			]).optional().describe('time limit of a single question in seconds, overriding the setting of the Quiz set, only available for TURNS/MINI Quiz sets or when the round time is forced in the settings of the exam. Accepts a number or a numeric string, 0 if there is no time limit, or "default" if the setting of the Quiz set should be used'),
 			grading: z.string().optional().describe('grading of the exam, the code of a grading preset (see edubase_get_quiz_grading_presets), "none" to disable grading, or "default" to use the setting of the Quiz set, not available for surveys as they are never graded'),
 			grading_threshold: z.number().min(0).max(100).optional().describe('threshold of the grading in percentage, between 0 and 100, only available for grading presets with a configurable threshold (of the go-nogo-custom type), can be changed without selecting the grading preset again'),
 			freeze_round: z.boolean().optional().describe('freeze the current round of the exam, so the Quiz set cannot be replaced and no new round can be started, only available for the managers of the exam'),
 			archive: z.boolean().optional().describe('allow archiving the users who already have a result, only available for the managers of the exam'),
 			view_results: z.enum(['after', 'always', 'datetime', 'datetime_blind', 'manual', 'none']).optional().describe('when the examinees can see their results (after: right after the test is submitted, until the end of the exam, always: any time during the exam period, the examinees can log back in to see their results, datetime: after the test is submitted, and again from the start of the results viewing period, datetime_blind: only in the results viewing period, the solutions and the details of the evaluation are hidden right after the test, manual: only after the result is published separately, test by test, none: never), not available for surveys (default: after)'),
 			view_results_start: z.string().optional().describe('start of the results viewing period (in YYYY-MM-DD HH:ii:ss format), only available with the datetime and datetime_blind types where it is mandatory, has to be between the start and the end of the exam, no further tests and no new rounds can be started once the period has begun'),
-			view_results_identifier: z.string().optional().describe('label of the unique free text custom user data field the examinees can look up their results with, only available with the datetime and datetime_blind types, the field has to be a unique free text (text, email or phone) custom field of the exam (see edubase_get_exam_fields), send "none" (or an empty value) to disable the identifier based results page'),
+			view_results_identifier: z.string().optional().describe('label (or hash) of the unique free text custom user data field the examinees can look up their results with, only available with the datetime and datetime_blind types, the field has to be a unique free text (text, email or phone) custom field of the exam (see edubase_get_exam_fields), send "none" (or an empty value) to disable the identifier based results page'),
 			results_page: z.boolean().optional().describe('redirect the examinees to the results page after the test, can only be disabled with the datetime_blind, manual and none types'),
 			hide_ingame_results: z.boolean().optional().describe('hide the results while the test is taken'),
-			hide_points: z.boolean().optional().describe('hide the points during the test and on the results page, always enabled with the none type'),
+			hide_points: z.boolean().optional().describe('hide the points during the test and on the results page, disabling it disables hide_grade as well, always enabled with the none type'),
 			hide_grade: z.boolean().optional().describe('hide the grade on the results page, can only be enabled together with hide_points, always enabled with the none type'),
 			show_in_lasthour: z.boolean().optional().describe('only show the results in the last hour of the exam, only available with the after type'),
 			export_format: z.enum(['csv', 'xlsx']).optional().describe('format of the exported results file (csv: semicolon separated values, xlsx: Excel 2007+ workbook), default: xlsx'),
@@ -327,7 +327,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 			freeze_round: z.boolean().describe('the current round of the exam is frozen, no new round can be started'),
 			archive: z.boolean().describe('the users who already have a result can be archived'),
 			grading: z.string().nullable().optional().describe('grading of the exam, the code of the grading preset in use, "custom" for a manually configured grading, or "none" when grading is disabled, null if the setting of the Quiz set is used (never returned for surveys)'),
-			grading_threshold: z.number().int().optional().describe('threshold of the grading in percentage (only present if a threshold is configured for the exam)'),
+			grading_threshold: z.number().optional().describe('threshold of the grading in percentage (only present if a threshold is configured for the exam)'),
 			view_results: z.enum(['after', 'always', 'datetime', 'datetime_blind', 'manual', 'none']).optional().describe('when the examinees can see their results (after: right after the test is submitted, until the end of the exam, always: any time during the exam period, the examinees can log back in to see their results, datetime: after the test is submitted, and again from the start of the results viewing period, datetime_blind: only in the results viewing period, the solutions and the details of the evaluation are hidden right after the test, manual: only after the result is published separately, test by test, none: never), never returned for surveys'),
 			view_results_start: z.string().nullable().optional().describe('start of the results viewing period (only present if view_results is datetime or datetime_blind)'),
 			view_results_identifier: z.string().nullable().optional().describe('label of the custom user data field the examinees can look up their results with (only present if view_results is datetime or datetime_blind)'),
@@ -371,7 +371,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 	// PATCH /exam:settings - Copy only those settings that are not configured yet in the target exam
 	{
 		name: 'edubase_patch_exam_settings',
-		description: "Copy only those settings from another exam that are not configured yet in the target exam.",
+		description: "Copy only those settings from another exam that are not configured yet in the target exam. The nonblocking and pausable settings are only copied by edubase_put_exam_settings.",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string (the target exam)'),
 			source: z.string().describe('exam identification string to copy the settings from, must be different from the target exam'),
@@ -405,13 +405,13 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 	// POST /exam:autologin - Enable or reconfigure automatic login for an exam
 	{
 		name: 'edubase_post_exam_autologin',
-		description: "Enable or reconfigure automatic login for an exam, optionally with a shortlink for the login link. Returns the configuration with the PIN code and login link, the same way as edubase_get_exam_autologin. Disable it with edubase_delete_exam_autologin.",
+		description: "Enable or reconfigure automatic login for an exam, optionally with a shortlink for the login link. Returns the configuration with the PIN code and login link, the same way as edubase_get_exam_autologin. Not available for homeworks, and exam accounts have to be generated for the exam first (see edubase_post_exam_users_generate). Disable it with edubase_delete_exam_autologin.",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
 			se: z.string().optional().describe('shortlink for the login URL, at least 3 characters long (with a + sign automatically prepended), send an empty value to remove the current shortlink, needs the shortlink feature to be enabled and cannot be used with secure (Safe Exam Browser) exams'),
 			autoadd: z.boolean().optional().describe('generate new exam accounts automatically on demand, needs special privileges to set!'),
 			autojoin: z.boolean().optional().describe('allow already registered users to join the exam automatically, needs special privileges to set!'),
-			autojoin_limited: z.boolean().optional().describe('limit automatic joining to the users assigned to the exam, only used when autojoin is enabled, needs special privileges to set! (default: false)'),
+			autojoin_limited: z.boolean().optional().describe('limit automatic joining to the users assigned to the exam, only used when autojoin is set to true in the same call, needs special privileges to set! (default: false)'),
 		}),
 		outputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
@@ -438,7 +438,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 	// POST /exam:users:generate - Generate exam accounts from patterns and assign them to an exam
 	{
 		name: 'edubase_post_exam_users_generate',
-		description: "Generate exam accounts from patterns and assign them to an exam. The following placeholders can be used in the patterns: {index} (the index of the generated account), {random:N} (a random alphanumeric string of N characters, unambiguous characters only in passwords), {number:N} (a random numeric string of N characters), {name} and {Name} (the name of the account, only when names is specified, as given and capitalized) and {username} (the generated username, in the name pattern only). Patterns are stored with the exam and reused as defaults for the next call.",
+		description: "Generate exam accounts from patterns and assign them to an exam. The following placeholders can be used in the patterns: {index} (the index of the generated account), {random:N} (a random alphanumeric string of N characters, unambiguous characters only in passwords), {number:N} (a random numeric string of N characters), {name} and {Name} (the name of the account, only when names is specified, as given and capitalized) and {username} (the generated username, in the name pattern only). Patterns are stored with the exam and reused as defaults for the next call. Accounts with an already existing username are reused (and restored if archived).",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
 			username: z.string().min(1).max(64).optional().describe('username pattern, defaults to the pattern used previously for this exam, mandatory if the exam has no previously used pattern'),
@@ -453,7 +453,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 				z.string(),
 			]).optional().describe('list of email addresses for the generated accounts, either a list or a comma or newline separated string, only used together with names and the number of items must match the number of names, invalid addresses are replaced with a generated one'),
 			count: z.number().int().optional().describe('number of accounts to generate, between 1 and 500, ignored when names is specified (default: 1)'),
-			start: z.number().int().optional().describe('index to start the generation at (default: the index after the previously generated accounts, 1 for the first call)'),
+			start: z.number().int().optional().describe('index to start the generation at, the last generated index cannot exceed 5000 (default: the index after the previously generated accounts, 1 for the first call)'),
 		}),
 		outputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
@@ -513,7 +513,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 	// POST /exam:fields - Change the built-in user data fields of an exam, and replace the complete list of its custom fields
 	{
 		name: 'edubase_post_exam_fields',
-		description: "Change the built-in user data fields of an exam, and replace the complete list of its custom fields. The view_results_identifier setting of the exam is cleared when the selected custom field is not a unique free text field anymore. Taking the names of generated examinees from a custom field (set on the interface) is turned off when that field is removed or is not a text field anymore.",
+		description: "Change the built-in user data fields of an exam, and replace the complete list of its custom fields. The list cannot be empty, remove every custom field with edubase_delete_exam_fields. The view_results_identifier setting of the exam is cleared when the selected custom field is not a unique free text field anymore. Taking the names of generated examinees from a custom field (set on the interface) is turned off when that field is removed or is not a text field anymore.",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
 			name: z.union([
@@ -628,7 +628,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 	// GET /exam:round - Get the current round of an exam
 	{
 		name: 'edubase_get_exam_round',
-		description: "Get the current round of an exam: its index, start time, whether it already has results and whether it is frozen. Start a new round with edubase_post_exam_round.",
+		description: "Get the current round of an exam: its index, start time, whether it already has results and whether it is frozen. Needs manager permission for the exam. Start a new round with edubase_post_exam_round.",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
 		}),
@@ -647,7 +647,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 		description: "Start a new round of the exam. The running tests are closed, the results of the previous round are detached from the exam accounts and the generated accounts are reset, so the exam can be taken again by another group of examinees. A new round cannot be started when the exam is locked, archived, the current round is frozen (see the freeze_round setting of edubase_post_exam_settings), or the results viewing period of the exam has already begun (see the view_results_start setting of edubase_post_exam_settings).",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
-			force: z.boolean().optional().describe('start a new round even if the current one has no results yet (default: false)'),
+			force: z.boolean().optional().describe('start a new round even if the current one has no results yet, without it such a round is not restarted (default: false)'),
 			notify: z.boolean().optional().describe('notify the assigned users about the exam (default: false)'),
 		}),
 		outputSchema: z.object({
@@ -699,7 +699,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 			grading_threshold: z.union([
 				z.number().min(0).max(100),
 				z.string().regex(/^(\d+(\.\d+)?|default)$/i),
-			]).optional().describe('threshold of the certificates in percentage, overriding the threshold of the grading, certificates are only issued above it. Accepts a number or a numeric string between 0 and 100, or "default" if the threshold of the grading should be used'),
+			]).optional().describe('threshold of the certificates in percentage, overriding the threshold of the grading, certificates are only issued above it. Accepts a number or a numeric string greater than 0 and at most 100, or "default" if the threshold of the grading should be used'),
 			timezone: z.string().optional().describe('timezone of the dates on the certificates, or "default" if the timezone of the exam should be used'),
 			custom_fields: z.array(z.string()).optional().describe('custom user data to display as extra data, requires show_custom, at most three fields can be displayed, the custom user data fields of the exam are identified by their label (see edubase_get_exam_fields), the data fields of the user accounts by their customer_ prefixed name, send an empty list to remove every field'),
 			custom_user_fields: z.array(z.string()).optional().describe('custom user data to display together with the data of the examinee, the same way as with custom_fields'),
@@ -714,7 +714,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 				z.number().int(),
 			]).optional().describe('whether the certificates can be renewed, requires show_expiration (false: the certificates cannot be renewed, true: the certificates can be renewed any time, number: the number of days the renewal is available from, relative to the expiry, 0 is the day of the expiry, negative values open the renewal before it, at most the validity period earlier), default: false'),
 			manual_renewal: z.boolean().optional().describe('the renewal has to be approved by a supervisor, requires renew'),
-			automatic_renewal_approval: z.boolean().optional().describe('approve the renewal automatically, but keep it revocable, requires manual_renewal'),
+			automatic_renewal_approval: z.boolean().optional().describe('approve the renewal automatically, but keep it revocable, requires renew and enables manual_renewal as well'),
 			expiration_notification_emails: z.array(z.string()).optional().describe('email addresses to notify about the expiring certificates, requires show_expiration, the examinees of the exam are notified automatically about their renewable certificates, these notifications are sent to the specified addresses only, send an empty list to remove every address'),
 			signature_user: z.boolean().optional().describe('display a signature line for the examinee, requires show_signature'),
 			signature_left: z.boolean().optional().describe('display the signature of the first organizer, requires show_signature, the lines of the signature are kept when it is disabled'),
@@ -755,11 +755,11 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 	// PUT /exam:certificates - Replace the complete certificate configuration of an exam
 	{
 		name: 'edubase_put_exam_certificates',
-		description: "Replace the complete certificate configuration of an exam with a preset or with the configuration of another exam. The supervisors_only and email_ settings of the exam are kept. The certificates have to be enabled for the exam, and its settings cannot be changed while it is locked.",
+		description: "Replace the complete certificate configuration of an exam with a preset or with the configuration of another exam. The supervisors_only and email_ settings of the exam are kept. The certificates have to be enabled for the exam, and its settings cannot be changed while it is locked. Exactly one of preset and source has to be given.",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string (the target exam)'),
-			preset: z.string().optional().describe('certificate preset identification string (see edubase_get_exam_certificates_presets), the settings of the preset are applied to the exam, and they are kept up to date with the preset'),
-			source: z.string().optional().describe('exam identification string to copy the certificate configuration from, must be different from the target exam, and its certificates have to be configured manually (not by a preset), the images (signatures, stamp and logo) are copied as well'),
+			preset: z.string().optional().describe('certificate preset identification string (see edubase_get_exam_certificates_presets), the settings of the preset are applied to the exam, and they are kept up to date with the preset, only the public and own presets and the presets of the organization of the exam can be used'),
+			source: z.string().optional().describe('exam identification string to copy the certificate configuration from (needs modify permission for it), must be different from the target exam, and its certificates have to be configured manually (not by a preset), the images (signatures, stamp and logo) are copied as well'),
 		}),
 		outputSchema: EXAM_CERTIFICATES_OUTPUT_SCHEMA,
 	},
@@ -835,7 +835,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
 			type: z.enum(['foreground', 'background']).optional().describe('branding image type (foreground: image is used as a logo, background: image is used as a cover), default: foreground'),
-			image: z.string().describe('branding image, a URL, base64-encoded data (optionally as a data URL), or the identifier of an image uploaded to the filebin, supported formats: PNG, JPEG, WebP'),
+			image: z.string().describe('branding image, a URL, base64-encoded data (optionally as a data URL), or the identifier of an image uploaded to the filebin, supported formats: PNG, JPEG, WebP, at least 1200x400 pixels'),
 			color: z.enum(['branding', 'red', 'blue', 'yellow', 'green', 'purple', 'gray']).describe('branding color'),
 		}),
 		outputSchema: z.object({}).optional(),
@@ -869,10 +869,10 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 	// POST /exam:users - Assign user(s) to an exam
 	{
 		name: 'edubase_post_exam_users',
-		description: "Assign existing users to an exam by their user identification strings. Use edubase_post_exam_users_generate to create new exam accounts instead.",
+		description: "Assign existing users to an exam by their user identification strings. They are notified about the exam if new tests can be started on it (not for homeworks). Use edubase_post_exam_users_generate to create new exam accounts instead.",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
-			users: z.string().describe('comma-separated list of user identification strings'),
+			users: z.string().describe('comma or space separated list of user identification strings, unknown ones are ignored (at least one has to be valid)'),
 		}),
 		outputSchema: z.object({}).optional(),
 	},
@@ -883,7 +883,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 		description: "Remove users from an exam by their user identification strings.",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
-			users: z.string().describe('comma-separated list of user identification strings'),
+			users: z.string().describe('comma or space separated list of user identification strings, unknown ones are ignored (at least one has to be valid)'),
 		}),
 		outputSchema: z.object({}).optional(),
 	},
@@ -961,7 +961,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 				status: z.enum(['active', 'waiting', 'completed', 'expired', 'moved', 'stopped', 'error']).describe('status of the visit (expired: left on the timeout output when the deadline passed)'),
 				time_start: z.string().nullable().describe('date and time the step was entered at'),
 				time_end: z.string().nullable().describe('date and time the step was left at'),
-				time_spent: z.number().int().nullable().describe('time spent taking the test of the step in minutes'),
+				time_spent: z.number().int().nullable().describe('time spent taking the test of the step in minutes (time_spent_average of edubase_get_exam_journey is in seconds)'),
 				result: z.number().optional().describe('result in percentage (only present if available)'),
 				successful: z.boolean().optional().describe('the test was successful (only present if available)'),
 				grade: z.string().optional().describe('grade of the test (only present if available)'),
@@ -1053,12 +1053,12 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 	// POST /exam:summary - Submit a new exam summary
 	{
 		name: 'edubase_post_exam_summary',
-		description: "Submit a short summary of an exam, such as an AI-generated evaluation of its results. Keep it concise, use only basic HTML formatting, and avoid personal information (names, usernames, contact details).",
+		description: "Submit a short summary of an exam, such as an AI-generated evaluation of its results. Keep it concise, format it with Markdown (HTML tags are escaped), and avoid personal information (names, usernames, contact details).",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
-			language: z.string().optional().describe('summary language'),
+			language: z.string().optional().describe('summary language (default: language of the exam)'),
 			type: z.enum(['ai']).optional().describe('type of summary (default: ai)'),
-			summary: z.string().describe('summary text (basic HTML formatting allowed, keep concise, avoid personal information)'),
+			summary: z.string().describe('summary text, at most 4000 characters, Markdown formatting is supported (bold, italic, lists, line breaks), HTML is not'),
 			llm: z.string().optional().describe('name of the Large Language Model used to generate the summary (preferred: openai / claude / gemini)'),
 			model: z.string().optional().describe('exact LLM model name used to generate the summary (requires llm)'),
 		}).superRefine((data, ctx) => {

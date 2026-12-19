@@ -21,7 +21,7 @@ export const EDUBASE_API_TOOLS_TAGS = [
 		description: "List owned and managed tags. Returns tag identification strings, external identifiers and titles. Attach tags to contents with edubase_post_content_tag.",
 		inputSchema: z.object({
 			search: z.string().describe('search string to filter results').optional(),
-			limit: z.number().int().describe('limit number of results (default: 16)').optional(),
+			limit: z.number().int().describe('limit number of results (default: 16, maximum: 256)').optional(),
 			page: z.number().int().describe('page number (default: 1), not used in search mode!').optional(),
 		}),
 		outputSchema: z.object({
@@ -45,14 +45,14 @@ export const EDUBASE_API_TOOLS_TAGS = [
 			id: z.string().nullable().optional().describe('external unique tag identifier (if set for the tag)'),
 			title: z.string().describe('title of the tag'),
 			color: z.string().describe('color in HEX format'),
-			icon: z.string().describe('Font Awesome icon class name'),
+			icon: z.string().describe('Font Awesome icon name, without the style and fa- prefixes (e.g. tag)'),
 		}),
 	},
 
 	// GET /{type}:tags - List all attached tags of a content
 	{
 		name: 'edubase_get_content_tags',
-		description: "List the tags attached to a content (class, course, event, exam, integration, organization, Quiz set, SCORM learning material or video).",
+		description: "List the tags attached to a content (class, course, event, exam, integration, organization, Quiz set, SCORM learning material or video). Needs modify permission for the content.",
 		inputSchema: z.object({
 			...tagContentInputSchema,
 		}),
@@ -68,7 +68,7 @@ export const EDUBASE_API_TOOLS_TAGS = [
 	// GET /{type}:tag - Check if tag is attached to a content
 	{
 		name: 'edubase_get_content_tag',
-		description: "Check if a tag is attached to a content (class, course, event, exam, integration, organization, Quiz set, SCORM learning material or video).",
+		description: "Check if a tag is attached to a content (class, course, event, exam, integration, organization, Quiz set, SCORM learning material or video). Needs modify permission for the content.",
 		inputSchema: z.object({
 			...tagContentInputSchema,
 			tag: z.string().describe('tag identification string'),
@@ -84,7 +84,7 @@ export const EDUBASE_API_TOOLS_TAGS = [
 	// POST /{type}:tag - Attach tag to a content
 	{
 		name: 'edubase_post_content_tag',
-		description: "Attach a tag to a content (class, course, event, exam, integration, organization, Quiz set, SCORM learning material or video). List the available tags with edubase_get_tags.",
+		description: "Attach a tag to a content (class, course, event, exam, integration, organization, Quiz set, SCORM learning material or video). Needs modify permission for the content and control permission for the tag. List the available tags with edubase_get_tags.",
 		inputSchema: z.object({
 			...tagContentInputSchema,
 			tag: z.string().describe('tag identification string'),

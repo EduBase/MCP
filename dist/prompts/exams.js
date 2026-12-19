@@ -139,7 +139,7 @@ ${ON_FAILURE_TEXT} Finally, tell me how many members were assigned, skipped as a
 2. List the examinees with edubase_get_exam_users, and get their results with edubase_get_exam_results_user. If there are more than 50 examinees, use a random sample of 50 and say so.
 3. For the hardest questions, get the per-question details of up to 20 attempts with edubase_get_quiz_results_play.
 4. Summarize: participation (assigned, started, finished), the average and the distribution of the results, the pass rate, the hardest and easiest questions, and the weakest skills, then suggest 2-3 next steps for the educator.${args.focus ? ` Focus especially on: ${args.focus}.` : ''} Do not name individual examinees, refer to them by counts or percentages.
-${(options.readOnly || save == 'no') ? '' : `5. ${save == 'yes' ? 'Save' : 'Ask me whether to save'} a concise version of the summary to the exam with edubase_post_exam_summary (basic HTML, no personal information, set llm and model to your own).
+${(options.readOnly || save == 'no') ? '' : `5. ${save == 'yes' ? 'Save' : 'Ask me whether to save'} a concise version of the summary to the exam with edubase_post_exam_summary (Markdown formatting, at most 4000 characters, no personal information, set llm and model to your own).
 `}
 If the exam has no results yet, tell me instead of summarizing.`;
             },

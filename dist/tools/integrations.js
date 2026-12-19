@@ -6,7 +6,7 @@ export const EDUBASE_API_TOOLS_INTEGRATIONS = [
         description: "List owned and managed integrations. Returns integration identification strings, external identifiers and titles.",
         inputSchema: z.object({
             search: z.string().optional().describe('search string to filter results'),
-            limit: z.number().int().optional().describe('limit number of results (default: 16)'),
+            limit: z.number().int().optional().describe('limit number of results (default: 16, maximum: 256)'),
             page: z.number().int().optional().describe('page number (default: 1), not used in search mode!'),
         }),
         outputSchema: z.object({
@@ -40,13 +40,13 @@ export const EDUBASE_API_TOOLS_INTEGRATIONS = [
     // POST /integration - Create a new API or LMS integration
     {
         name: 'edubase_post_integration',
-        description: "Create a new API, MCP, SCIM provisioning or LMS (LTI 1.0/1.1 or 1.3) integration. Returns the integration identification string, get its keys with edubase_get_integration_keys.",
+        description: "Create a new API, MCP, SCIM provisioning or LMS (LTI 1.0/1.1 or 1.3) integration. New integrations are created inactive, enable them with edubase_patch_integration (active: true). Returns the integration identification string, get its keys with edubase_get_integration_keys.",
         inputSchema: z.object({
             title: z.string().describe('title of the integration'),
             description: z.string().optional().describe('optional short description'),
             type: z.enum(['api', 'mcp', 'scim', 'moodle', 'canvas', 'd2l', 'schoology', 'lms']).optional().describe('type of the integration (default: api), scim credentials only work for SCIM provisioning'),
             lti: z.enum(['1.0/1.1', '1.3']).optional().describe('LTI version, required for LMS integrations'),
-            platform: z.string().optional().describe('LMS platform URL, only necessary for LMS integrations!'),
+            platform: z.string().optional().describe('LMS platform URL, required for LMS integrations'),
             scim_provider: z.enum(['generic', 'entra']).optional().describe('optional SCIM provider (default: generic), entra allows Entra workload federation'),
             secret_lifetime: z.number().int().min(0).max(9999).optional().describe('optional secret lifetime in days, 0 for never (default), not for LTI 1.3, capped by policy; scim: 1-1095, default max'),
             organization: z.string().optional().describe('organization identification string to assign the integration to, only an organization of the API application owner can be used, always the organization of the user for organizational members'),

@@ -14,11 +14,13 @@ const SERVER = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 /* Size budgets (in characters of JSON): raise them deliberately when adding tools, as every client pays for the tool list in every session */
 const BUDGET = {
 	toolsCount: 155,
-	toolsListSize: 255_400,
-	toolsListSizeWithoutOutputSchemas: 177_200,
-	toolsListSizeWithOutputSchemas: 334_600,
+	toolsListSize: 259_900,
+	toolsListSizeWithoutOutputSchemas: 181_900,
+	toolsListSizeWithOutputSchemas: 339_500,
 	toolSize: 20_000,
-	instructionsSize: 7_000,
+	/* Claude Code cuts the server instructions at 4096 characters, its older versions and the Claude desktop app at 2048 */
+	instructionsSize: 4_096,
+	instructionsHeadSize: 2_048,
 	descriptionMinLength: 40,
 };
 
@@ -155,6 +157,26 @@ const PROMPT_EXAMPLES = {
 	edubase_prompt_summarize_exam_results: { exam: 'Photosynthesis', save: 'yes' },
 	edubase_prompt_exam_journey_status: { exam: 'Photosynthesis' },
 };
+
+test('instructions keep what matters before the point clients cut them at', async () => {
+	/* The limited configuration has to be known even by the clients reading the least */
+	for (const [env, pattern] of [[{ EDUBASE_DYNAMIC_TOOLSETS: 'true' }, /edubase_enable_toolsets/], [{ EDUBASE_READONLY: 'true' }, /read-only mode/], [{ EDUBASE_TOOLSETS: 'tags' }, /not available in this session/]]) {
+		const client = await connect(env);
+		try {
+			assert.match(client.getInstructions().slice(0, BUDGET.instructionsHeadSize), pattern);
+		} finally {
+			await client.close();
+		}
+	}
+
+	/* Dynamic toolsets are described for choosing the ones to enable */
+	const client = await connect({ EDUBASE_DYNAMIC_TOOLSETS: 'true' });
+	try {
+		assert.match(client.getInstructions().slice(0, BUDGET.instructionsHeadSize), /organizations \(organizations, their members/);
+	} finally {
+		await client.close();
+	}
+});
 
 test('prompts are described and only reference existing tools', async () => {
 	for (const env of [{}, { EDUBASE_READONLY: 'true' }]) {
@@ -401,6 +423,82 @@ test('tools with an empty output schema return structured content', async () => 
 			assert.ok(!result.isError, JSON.stringify(result.content));
 			assert.deepEqual(result.structuredContent, {});
 		}
+	} finally {
+		await client.close();
+		api.close();
+	}
+});
+
+test('calls changing nothing are not failures, and failed calls carry the error code of the API', async () => {
+	/* Fake EduBase API answering with the given status and headers */
+	let answer = { status: 304, headers: {}, body: '' };
+	const api = createServer((req, res) => {
+		req.resume();
+		req.on('end', () => {
+			res.writeHead(answer.status, { 'Content-Type': 'application/json', ...answer.headers });
+			res.end(answer.body);
+		});
+	});
+	api.listen(0, '127.0.0.1');
+	await once(api, 'listening');
+	const client = await connect({ EDUBASE_API_URL: `http://127.0.0.1:${api.address().port}/api` });
+	const plain = await connect({ EDUBASE_API_URL: `http://127.0.0.1:${api.address().port}/api`, EDUBASE_OUTPUT_SCHEMAS: 'off' });
+	try {
+		/* Tool without output: a success */
+		const unchanged = await client.callTool({ name: 'edubase_patch_exam', arguments: { exam: 'EXAM', end: '2028-01-31 22:59:00' } });
+		assert.ok(!unchanged.isError, JSON.stringify(unchanged.content));
+		assert.match(unchanged.content[0].text, /Nothing was changed/);
+		assert.deepEqual(unchanged.structuredContent, {});
+
+		/* Tool with an output schema: the SDK needs the error flag for a result without structured content, the text says it is not a failure */
+		const described = await client.callTool({ name: 'edubase_post_exam_settings', arguments: { exam: 'EXAM', archive: true } });
+		assert.match(described.content[0].text, /Nothing was changed.*not a failure/);
+		const undescribed = await plain.callTool({ name: 'edubase_post_exam_settings', arguments: { exam: 'EXAM', archive: true } });
+		assert.ok(!undescribed.isError, JSON.stringify(undescribed.content));
+		assert.match(undescribed.content[0].text, /Nothing was changed/);
+
+		/* Failed call: error message and error code */
+		answer = { status: 403, headers: { 'EduBase-API-Error': 'Exam is locked', 'EduBase-API-Error-Code': 'EXAM_LOCKED' }, body: '' };
+		const failed = await client.callTool({ name: 'edubase_patch_exam', arguments: { exam: 'EXAM', end: '2028-01-31 22:59:00' } });
+		assert.ok(failed.isError);
+		assert.match(failed.content[0].text, /403.*Exam is locked, code: EXAM_LOCKED/);
+
+		/* Call denied by the policy of the integration: nothing to retry */
+		answer = { status: 406, headers: { 'EduBase-API-Error': 'Denied by policy', 'EduBase-API-Error-Code': 'CANNOT_PERFORM_ACTION' }, body: '' };
+		const denied = await client.callTool({ name: 'edubase_get_user_search', arguments: { query: 'emma.smith@example.com' } });
+		assert.ok(denied.isError);
+		assert.match(denied.content[0].text, /Denied by policy.*Do not retry/);
+	} finally {
+		await client.close();
+		await plain.close();
+		api.close();
+	}
+});
+
+test('output schemas accept the documented variants of the responses', async () => {
+	/* Responses that used to fail the validation of the structured content */
+	const { api, url } = await startApi({
+		'user:login': { user: 'USER', url: 'https://www.edubase.net/page/login?user=x', valid: '2027-01-18' },
+		'exam:results:user': { results: [{ play: 'PLAY', user: 'USER', time_start: '2027-01-11 09:00:00', time_end: null, questions_total: 10, questions_correct: 0, points_total: 10, points_correct: 0, attempt: 1, valid: true, successful: null }] },
+		'quiz:settings': { quiz: 'QUIZ', shuffle: true, timelimit: null, roundtime: null, grading: 'PRESET', grading_threshold: 62.5 },
+		'metrics:custom': { metric: 'onboarded_employees', value: 42 },
+		'question': { question: 'QUESTION' },
+	});
+	const client = await connect({ EDUBASE_API_URL: url });
+	try {
+		for (const [name, args] of [
+			['edubase_post_user_login', { user: 'USER' }],
+			['edubase_get_exam_results_user', { exam: 'EXAM', user: 'USER' }],
+			['edubase_get_quiz_settings', { quiz: 'QUIZ' }],
+			['edubase_post_metrics_custom', { metric: 'onboarded_employees', value: '+1' }],
+		]) {
+			const result = await client.callTool({ name, arguments: args });
+			assert.ok(!result.isError, `${name}: ${JSON.stringify(result.content)}`);
+		}
+
+		/* Questions without a correct answer (free-text, file, reading) can be posted */
+		const question = await client.callTool({ name: 'edubase_post_question', arguments: { id: 'essay-1', type: 'free-text', content: 'Describe photosynthesis.', ai: true } });
+		assert.ok(!question.isError, JSON.stringify(question.content));
 	} finally {
 		await client.close();
 		api.close();

@@ -36,7 +36,8 @@ function getToolTitle(tool: EduBaseApiTool): string | undefined {
 		return undefined;
 	}
 
-	const firstSentence = tool.description.split('.')[0]?.trim();
+	/* The first sentence, without the details listed after a colon (titles are short labels shown by the clients, the details are in the description) */
+	const firstSentence = tool.description.split('.')[0]?.split(': ')[0]?.trim();
 	return firstSentence && firstSentence.length > 0 ? firstSentence : undefined;
 }
 function inferToolAnnotations(tool: EduBaseApiTool): EduBaseToolAnnotations {

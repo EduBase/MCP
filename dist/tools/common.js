@@ -11,7 +11,7 @@ export const EDUBASE_API_TOOLS_COMMON = [
         outputSchema: z.object({
             id: z.string().describe('external unique filebin identifier for the uploaded file'),
             url: z.url().describe('upload link for the file'),
-            valid: z.string().describe('date of link expiration'),
+            valid: z.string().describe('date of link expiration (usable until the end of the day)'),
             limit: z.number().int().describe('maximum file size in bytes'),
         }),
     },

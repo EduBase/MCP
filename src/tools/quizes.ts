@@ -7,7 +7,7 @@ export const EDUBASE_API_TOOLS_QUIZES = [
 		description: 'List owned and managed Quiz sets. Quiz sets are named collections of questions that sit at the middle level of the EduBase Quiz hierarchy.',
 		inputSchema: z.object({
 			search: z.string().describe('search string to filter results').optional(),
-			limit: z.number().int().describe('limit number of results (default: 16)').optional(),
+			limit: z.number().int().describe('limit number of results (default: 16, maximum: 256)').optional(),
 			page: z.number().int().describe('page number (default: 1), not used in search mode!').optional(),
 		}),
 		outputSchema: z.object({
@@ -40,10 +40,10 @@ export const EDUBASE_API_TOOLS_QUIZES = [
 		name: 'edubase_post_quiz',
 		description: 'Create a new Quiz set. Quiz sets are collections of questions that can be used for practice or to power multiple Exams.',
 		inputSchema: z.object({
-			language: z.string().describe('desired Quiz set language').optional(),
-			title: z.string().describe('title of the Quiz set'),
+			language: z.string().describe('desired Quiz set language (default: language of the user)').optional(),
+			title: z.string().min(1).max(255).describe('title of the Quiz set'),
 			id: z.string().min(1).max(64).describe('External unique Quiz identifier. Should be maximum 64 characters long!').optional(),
-			description: z.string().describe('short description').optional(),
+			description: z.string().max(255).describe('short description').optional(),
 			copy_settings: z.string().describe('optional Quiz set identification string to copy settings from').optional(),
 			copy_questions: z.string().describe('optional Quiz set identification string to copy questions from').optional(),
 			organization: z.string().describe('organization identification string to assign the Quiz set to, only an organization of the API application owner can be used, always the organization of the user for organizational members').optional(),
@@ -83,7 +83,7 @@ export const EDUBASE_API_TOOLS_QUIZES = [
 			timelimit: z.number().int().nullable().describe('time limit of the whole test in seconds, null if there is no time limit'),
 			roundtime: z.number().int().nullable().describe('time limit of a single question in seconds, TURNS/MINI Quiz sets only, null if there is no time limit'),
 			grading: z.string().describe('grading of the Quiz set, the code of the grading preset in use, "custom" for a manually configured grading, or "none" when grading is disabled'),
-			grading_threshold: z.number().int().describe('threshold of the grading in percentage (only present if a threshold is configured for the Quiz set)').optional(),
+			grading_threshold: z.number().describe('threshold of the grading in percentage (only present if a threshold is configured for the Quiz set)').optional(),
 		}),
 	},
 
@@ -111,7 +111,7 @@ export const EDUBASE_API_TOOLS_QUIZES = [
 			timelimit: z.number().int().nullable().describe('time limit of the whole test in seconds, null if there is no time limit'),
 			roundtime: z.number().int().nullable().describe('time limit of a single question in seconds, TURNS/MINI Quiz sets only, null if there is no time limit'),
 			grading: z.string().describe('grading of the Quiz set, the code of the grading preset in use, "custom" for a manually configured grading, or "none" when grading is disabled'),
-			grading_threshold: z.number().int().describe('threshold of the grading in percentage (only present if a threshold is configured for the Quiz set)').optional(),
+			grading_threshold: z.number().describe('threshold of the grading in percentage (only present if a threshold is configured for the Quiz set)').optional(),
 		}),
 	},
 
@@ -233,7 +233,7 @@ export const EDUBASE_API_TOOLS_QUIZES = [
 			preset: z.string().describe('grading preset identification string'),
 			title: z.string().min(1).max(128).describe('title of the grading preset').optional(),
 			language: z.string().describe('language of the grading preset').optional(),
-			type: z.enum(['custom', 'go-nogo-custom', 'hungarian-school', 'hungarian-university']).describe('type of the grading preset, cannot be changed anymore once the preset is used by a Quiz set or an exam').optional(),
+			type: z.enum(['custom', 'go-nogo-custom', 'hungarian-school', 'hungarian-university']).describe('type of the grading preset, cannot be changed anymore once the preset is used by a Quiz set or an exam, the grades have to be specified as well when it is changed').optional(),
 			grades: z.array(z.object({
 				threshold: z.number().min(0).max(100).optional().describe('lowest result in percentage the grade is given for, between 0 and 100, the first item always starts at 0 so its threshold is ignored'),
 				grade: z.string().optional().describe('the grade itself, only used with the custom type where every item needs a unique, non-empty grade, the grades of the other types are fixed by the type'),
@@ -290,9 +290,10 @@ export const EDUBASE_API_TOOLS_QUIZES = [
 	// GET /quiz:questions - List all questions and question groups in a Quiz set
 	{
 		name: 'edubase_get_quiz_questions',
-		description: 'List all questions and question groups in a Quiz set. Quiz sets contain questions (lowest level) and can be used by exams (highest level).',
+		description: 'List all questions and question groups in a Quiz set, or only the questions of one of its question groups.',
 		inputSchema: z.object({
 			quiz: z.string().describe('Quiz identification string'),
+			group: z.string().describe('question group title, only the questions of the group are listed, fails if there is no such group').optional(),
 		}),
 		outputSchema: z.object({
 			items: z.array(z.object({
@@ -309,11 +310,11 @@ export const EDUBASE_API_TOOLS_QUIZES = [
 	// POST /quiz:questions - Assign question(s) to a Quiz set, or one of its question group
 	{
 		name: 'edubase_post_quiz_questions',
-		description: 'Assign question(s) to a Quiz set, or one of its question group. Questions can exist independently from Quiz sets.',
+		description: 'Assign question(s) to a Quiz set, or to one of its question groups. Unknown questions and questions without access are skipped, the call only fails if none of them can be added.',
 		inputSchema: z.object({
 			quiz: z.string().describe('Quiz identification string'),
-			group: z.string().describe('question group title').optional(),
-			questions: z.string().describe('comma-separated list of question identification strings'),
+			group: z.string().describe('question group title, the group is created if it does not exist yet').optional(),
+			questions: z.string().describe('comma or space separated list of question identification strings'),
 		}),
 		outputSchema: z.object({}).optional(),
 	},
@@ -321,11 +322,11 @@ export const EDUBASE_API_TOOLS_QUIZES = [
 	// DELETE /quiz:questions - Remove question(s) from a Quiz set, or one of its question group
 	{
 		name: 'edubase_delete_quiz_questions',
-		description: 'Remove question(s) from a Quiz set, or one of its question group.',
+		description: 'Remove question(s) from a Quiz set, or from one of its question groups.',
 		inputSchema: z.object({
 			quiz: z.string().describe('Quiz identification string'),
-			group: z.string().describe('question group title').optional(),
-			questions: z.string().describe('comma-separated list of question identification strings'),
+			group: z.string().describe('question group title, fails if there is no such group').optional(),
+			questions: z.string().describe('comma or space separated list of question identification strings'),
 		}),
 		outputSchema: z.object({}).optional(),
 	},
