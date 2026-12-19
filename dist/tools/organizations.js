@@ -327,6 +327,12 @@ export const EDUBASE_API_TOOLS_ORGANIZATIONS = [
                 id: z.string().nullable().optional().describe('external unique competency identifier (if set for the competency)'),
                 title: z.string().describe('title of the competency'),
                 description: z.string().nullable().optional().describe('description of the competency (if set)'),
+                regulations: z.array(z.object({
+                    framework: z.string().describe('key of a built-in regulation (e.g. nis2, gdpr, iso-27001) or an own name'),
+                    title: z.string(),
+                    reference: z.string().nullable().describe('article or control'),
+                    note: z.string().nullable(),
+                })).describe('regulations and standards the competency refers to'),
                 requirements: z.number().int().describe('number of requirements'),
                 documents: z.number().int().describe('number of library documents attached'),
                 assignments: z.object({
@@ -395,6 +401,11 @@ export const EDUBASE_API_TOOLS_ORGANIZATIONS = [
                     title: z.string().describe('title of the journey'),
                     active: z.boolean().describe('the journey is enabled'),
                     outcomes: z.array(z.string()).describe('outcomes the journey has to be finished with to fulfill the requirement (empty if any outcome is accepted)'),
+                    validity: z.object({
+                        value: z.number().int(),
+                        unit: z.enum(['days', 'months', 'years']),
+                    }).nullable().describe('validity of a finish (null: never expires)'),
+                    renewal_days: z.number().int().nullable().describe('days before the expiry the journey is restarted automatically (0: on the expiry day, null: no automatic renewal)'),
                 }).nullable().optional().describe('the required exam journey (only present if type is journey, null if the journey is not available)'),
                 todo: z.object({
                     type: z.enum(['default', 'document', 'exam', 'training', 'attestation', 'practical']).describe('type of the task (attestation: the member signs a statement by typing their full name, practical: an assessor evaluates the member against criteria)'),
@@ -535,11 +546,11 @@ export const EDUBASE_API_TOOLS_ORGANIZATIONS = [
     // POST /organization:webhook - Create a webhook for an organization
     {
         name: 'edubase_post_organization_webhook',
-        description: "Create a webhook for an organization, called on exam results, Quiz practice results, finished exam journeys or manual API triggers, with optional authentication and retries. Returns the webhook identification string. Test it with edubase_post_organization_webhook_trigger.",
+        description: "Create a webhook for an organization, called on exam or Quiz practice results, exam journey finishes and actions, or manual API triggers, with optional authentication and retries. Returns the webhook identification string. Test it with edubase_post_organization_webhook_trigger.",
         inputSchema: z.object({
             organization: z.string().describe('organization identification string'),
             title: z.string().describe('title of the webhook'),
-            trigger_event: z.enum(['exam-play-result', 'quiz-play-result', 'journey-completed', 'api']).describe('Type of event to trigger webhook: - exam-play-result: triggers when a user (must be member of the organization) completes an exam in the organization - quiz-play-result: triggers when a user (must be member of the organization) completes a quiz in practice mode in the organization - journey-completed: triggers when a user (must be member of the organization) finishes an exam journey started by an exam of the organization (see edubase_get_exam_journey) - api: triggers when a manual API call is made (useful for testing and debugging)'),
+            trigger_event: z.enum(['exam-play-result', 'quiz-play-result', 'journey-completed', 'journey-action', 'api']).describe('Type of event to trigger webhook (the users must be members of the organization): - exam-play-result: a user completes an exam in the organization - quiz-play-result: a user completes a quiz in practice mode in the organization - journey-completed: a user finishes an exam journey started by an exam of the organization - journey-action: a user reaches an action node selecting this webhook on such a journey - api: a manual API call is made (useful for testing and debugging)'),
             endpoint: z.url().describe('URL to send webhook notifications to'),
             method: z.enum(['POST', 'GET']).optional().describe('HTTP method to use for webhook notifications (default: POST) - POST - GET'),
             authentication: z.enum(['none', 'key']).optional().describe('Type of authentication (default: none): - none: no authentication - key: use a secret key (or password) for authentication'),
