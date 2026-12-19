@@ -159,7 +159,7 @@ export const EDUBASE_API_TOOLS_QUESTIONS = [
 	// POST /question:export - Generate download link for exporting the question (in JSON format)
 	{
 		name: 'edubase_post_question_export',
-		description: "Generate a download link for exporting a question in JSON format, the way to read its full content. If a previous valid link exists, it is returned instead. Needs the JSON question export feature and control permission for the question.",
+		description: "Generate a download link for exporting a question in JSON format, the way to read its full content. A previous link valid for 10+ more minutes is reused. Needs the JSON question export feature and control permission for the question.",
 		inputSchema: z.object({
 			id: z.string().describe('external unique question identifier'),
 		}),
@@ -167,7 +167,7 @@ export const EDUBASE_API_TOOLS_QUESTIONS = [
 			id: z.string().nullable().optional().describe('external unique question identifier (if set for the question)'),
 			question: z.string().describe('question identification string'),
 			url: z.url().describe('download link for the question'),
-			valid: z.string().describe('date and time of link expiration (an hour after generating the link)'),
+			valid: z.string().describe('date and time of link expiration (an hour after generating it)'),
 		}),
 		/* Only generates a download link, no data is changed */
 		annotations: {

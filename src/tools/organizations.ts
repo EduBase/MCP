@@ -621,11 +621,11 @@ export const EDUBASE_API_TOOLS_ORGANIZATIONS = [
 	// POST /organization:webhook:trigger - Trigger an organizational webhook call with optional custom payload
 	{
 		name: 'edubase_post_organization_webhook_trigger',
-		description: "Trigger an organizational webhook call with an optional custom payload, to test or debug it. Only triggers active webhooks with trigger_event set to api.",
+		description: "Trigger an organizational webhook call with an optional custom payload, to test or debug it. Only triggers active webhooks with trigger_event set to api. Needs organization management permission.",
 		inputSchema: z.object({
 			organization: z.string().describe('organization identification string'),
 			webhook: z.string().describe('webhook identification string'),
-			data: z.string().optional().describe('custom payload data to be sent with the webhook call, a JSON encoded object merged with the extra data of the webhook (invalid JSON is ignored)'),
+			data: z.string().optional().describe('custom payload, a JSON encoded object merged with the extra data of the webhook (invalid JSON is ignored)'),
 		}),
 		outputSchema: z.object({}).optional(),
 	},
