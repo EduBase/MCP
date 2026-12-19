@@ -125,6 +125,7 @@ const EXAM_JOURNEY_GRAPH_OUTPUT_SCHEMA = z.object({
     unpublished_changes: z.boolean(),
     settings: z.record(z.string(), z.unknown()),
     nodes: z.array(z.record(z.string(), z.unknown())),
+    areas: z.array(z.record(z.string(), z.unknown())).optional(),
     issues: EXAM_JOURNEY_ISSUES_OUTPUT_SCHEMA.optional(),
     publishable: z.boolean().optional(),
 });
@@ -873,7 +874,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
                 passed_visits: z.number().int().optional().describe('number of times the step was passed, including the repeated visits'),
                 result_average: z.number().nullable().optional().describe('average result of the completed step in percentage'),
                 time_spent_average: z.number().int().nullable().optional().describe('average time spent at the step in seconds'),
-            })).describe('steps of the journey (every node except the decisions and actions), in the order of their markers; end steps have no passed_* and *_average fields, the averages are null at questionless exams'),
+            })).describe('steps of the journey (every node except the decisions, actions, merges, organizers and teleports), in the order of their markers; end steps have no passed_* and *_average fields, the averages are null at questionless exams'),
         }),
     },
     // GET /exam:journey:user - Get the journey of a user started by an exam
@@ -937,16 +938,16 @@ export const EDUBASE_API_TOOLS_EXAMS = [
                 operator: z.string().nullable().optional().describe('user identification string of the educator making the decision at a gate step (only present for decided approvals)'),
                 decisions: z.array(z.object({
                     decision: z.string().describe('key of the decision or action node'),
-                    type: z.enum(['condition', 'split', 'notify', 'flag', 'counter', 'mark', 'merge']).nullable().describe('type of the node'),
+                    type: z.enum(['condition', 'split', 'notify', 'action', 'flag', 'counter', 'mark', 'merge']).nullable().describe('type of the node'),
                     title: z.string().nullable().describe('title of the node'),
                     output: z.string().nullable().describe('output taken (the key of a branch, else or next)'),
                     label: z.string().nullable().describe('label of the branch taken (if set)'),
-                })).optional().describe('decisions and actions passed after the step, with the outputs taken (only present if any, organizers never listed, merges only as checkpoints)'),
+                })).optional().describe('decisions and actions passed after the step, with the outputs taken (only present if any, organizers and teleports never listed, merges only as checkpoints)'),
             })).optional().describe('the visited steps of every run, in the order they were entered'),
             events: z.array(z.object({
                 run: z.number().int().describe('index of the run'),
                 type: z.enum(['move', 'stop', 'resume', 'restart']).describe('type of the change'),
-                source: z.enum(['operator', 'publish', 'result']).describe('source of the change (operator: made by an educator, publish: made by publishing a new version of the journey, the user was on a removed step, result: made by a changed result of a completed step, e.g. re-evaluation, manual scoring, extra points or invalidation, the user was routed again with the current result, because they had not done anything since the step)'),
+                source: z.enum(['operator', 'publish', 'result', 'renewal', 'drill']).describe('source of the change (operator: made by an educator, publish: made by publishing a new version of the journey, the user was on a removed step, result: made by a changed result of a completed step, e.g. re-evaluation, manual scoring, extra points or invalidation, the user was routed again with the current result, because they had not done anything since the step, renewal: automatic renewal of a competency requirement, drill: spot check of an end node)'),
                 from: z.object({
                     step: z.string().nullable(),
                     status: z.string().nullable(),
