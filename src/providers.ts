@@ -7,7 +7,7 @@ export type EduBaseProviderConfig = {
 	apiKey?: string;
 	toolsets?: string;
 	readOnly?: boolean;
-	dynamic?: boolean;
+	search?: boolean;
 	contentResources?: boolean;
 };
 export class EduBaseConfigError extends Error {
@@ -54,7 +54,7 @@ const SMITHERY: EduBaseConfigProvider = {
 			apiKey: getString(values, 'edubaseApiKey'),
 			toolsets: getString(values, 'edubaseToolsets'),
 			readOnly: getBoolean(values, 'edubaseReadOnly'),
-			dynamic: getBoolean(values, 'edubaseDynamicToolsets'),
+			search: getBoolean(values, 'edubaseToolSearch'),
 			contentResources: getBoolean(values, 'edubaseContentResources'),
 		};
 	},

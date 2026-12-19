@@ -8,7 +8,7 @@ export const EDUBASE_API_TOOLS_CLASSES = [
 		description: "List owned and managed classes. Returns class identification strings, external identifiers and titles.",
 		inputSchema: z.object({
 			search: z.string().optional().describe('search string to filter results'),
-			limit: z.number().int().optional().describe('limit number of results (default: 16)'),
+			limit: z.number().int().optional().describe('limit number of results (default: 16, maximum: 256)'),
 			page: z.number().int().optional().describe('page number (default: 1), not used in search mode!'),
 		}),
 		outputSchema: z.object({
@@ -78,7 +78,7 @@ export const EDUBASE_API_TOOLS_CLASSES = [
 		inputSchema: z.object({
 			class: z.string().describe('class identification string'),
 			users: z.string().describe('comma-separated list of user identification strings'),
-			expires: z.union([z.number().int(), z.string()]).optional().describe('expiry in days or YYYY-MM-DD HH:ii:ss'),
+			expires: z.union([z.number().int(), z.string()]).optional().describe('expiry in days or YYYY-MM-DD HH:ii:ss, the expiry of existing memberships is removed when not specified'),
 			notify: z.boolean().optional().describe('notify users (default: false)'),
 		}),
 		outputSchema: z.object({}).optional(),
@@ -102,7 +102,7 @@ export const EDUBASE_API_TOOLS_CLASSES = [
 		inputSchema: z.object({
 			classes: z.string().describe('comma-separated list of class identification strings'),
 			users: z.string().describe('comma-separated list of user identification strings'),
-			expires: z.union([z.number().int(), z.string()]).optional().describe('expiry in days or YYYY-MM-DD HH:ii:ss'),
+			expires: z.union([z.number().int(), z.string()]).optional().describe('expiry in days or YYYY-MM-DD HH:ii:ss, the expiry of existing memberships is removed when not specified'),
 			notify: z.boolean().optional().describe('notify users (default: false)'),
 		}),
 		outputSchema: z.object({}).optional(),
@@ -133,7 +133,7 @@ export const EDUBASE_API_TOOLS_CLASSES = [
 		inputSchema: z.object({
 			user: z.string().describe('user identification string'),
 			classes: z.string().describe('comma-separated list of class identification strings'),
-			expires: z.union([z.number().int(), z.string()]).optional().describe('expiry in days or YYYY-MM-DD HH:ii:ss'),
+			expires: z.union([z.number().int(), z.string()]).optional().describe('expiry in days or YYYY-MM-DD HH:ii:ss, the expiry of existing memberships is removed when not specified'),
 			notify: z.boolean().optional().describe('notify user (default: false)'),
 		}),
 		outputSchema: z.object({}).optional(),

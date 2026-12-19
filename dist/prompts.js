@@ -1,3 +1,4 @@
+import { EDUBASE_SEARCH_TOOL } from "./search.js";
 import { EDUBASE_QUESTION_TYPE_CHOICES } from "./prompts/common.js";
 import { getQuestionPrompts } from "./prompts/questions.js";
 import { getExamPrompts } from "./prompts/exams.js";
@@ -26,12 +27,12 @@ async function askQuestionTypes(elicit) {
     const types = answer?.types;
     return (Array.isArray(types) && types.length > 0) ? types.join(', ') : null;
 }
-/* Prompt message (with dynamic toolsets, the needed toolsets are enabled first) */
+/* Prompt message (in tool search mode the tools named by the prompt have to be looked up first) */
 export async function getPromptResult(prompt, args, options) {
     if (prompt.askQuestionTypes && !(args.types || '').trim() && options.elicit) {
         args = { ...args, types: (await askQuestionTypes(options.elicit)) ?? undefined };
     }
-    const text = (options.dynamic ? `First enable the ${prompt.toolsets.join(', ')} toolsets with edubase_enable_toolsets.\n\n` : '') + prompt.text(args, { readOnly: options.readOnly });
+    const text = (options.search ? `The tools named below are not listed: look each of them up by its name with ${EDUBASE_SEARCH_TOOL}, then run it with the execute tool the search returns.\n\n` : '') + prompt.text(args, { readOnly: options.readOnly });
     return {
         description: prompt.description,
         messages: [{ role: 'user', content: { type: 'text', text } }],

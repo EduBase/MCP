@@ -6,7 +6,7 @@ export const EDUBASE_API_TOOLS_ORGANIZATIONS = [
         description: "List owned and managed organizations. Returns organization identification strings, external identifiers and titles.",
         inputSchema: z.object({
             search: z.string().optional().describe('search string to filter results'),
-            limit: z.number().int().optional().describe('limit number of results (default: 16)'),
+            limit: z.number().int().optional().describe('limit number of results (default: 16, maximum: 256)'),
             page: z.number().int().optional().describe('page number (default: 1), not used in search mode!'),
         }),
         outputSchema: z.object({
@@ -62,7 +62,7 @@ export const EDUBASE_API_TOOLS_ORGANIZATIONS = [
     // DELETE /organization - Remove organization
     {
         name: 'edubase_delete_organization',
-        description: "Remove an organization. Confirm with the user first.",
+        description: "Remove an organization. Only possible if it has no members other than its owner and the managed ones. Confirm with the user first.",
         inputSchema: z.object({
             organization: z.string().describe('organization identification string'),
         }),
@@ -97,7 +97,7 @@ export const EDUBASE_API_TOOLS_ORGANIZATIONS = [
     // POST /organization:members - Assign user(s) to an organization
     {
         name: 'edubase_post_organization_members',
-        description: "Assign user(s) to an organization. Updates memberships if already member of the organization.",
+        description: "Assign user(s) to an organization. Updates memberships if already member of the organization. When department is not given, existing members are removed from their department and get the permission_ levels (or their defaults).",
         inputSchema: z.object({
             organization: z.string().describe('organization identification string'),
             users: z.string().describe('comma-separated list of user identification strings'),
@@ -126,7 +126,7 @@ export const EDUBASE_API_TOOLS_ORGANIZATIONS = [
     // POST /organizations:members - Assign user(s) to organization(s)
     {
         name: 'edubase_post_organizations_members',
-        description: "Assign user(s) to organization(s). Updates memberships if already member of an organization.",
+        description: "Assign user(s) to organization(s). Updates memberships if already member of an organization. When department is not given, existing members are removed from their department and get the permission_ levels (or their defaults).",
         inputSchema: z.object({
             organizations: z.string().describe('comma-separated list of organization identification strings'),
             users: z.string().describe('comma-separated list of user identification strings'),
@@ -502,7 +502,7 @@ export const EDUBASE_API_TOOLS_ORGANIZATIONS = [
     // POST /user:organizations - Assign user to organization(s)
     {
         name: 'edubase_post_user_organizations',
-        description: "Assign user to organization(s). Updates membership if already member of an organization.",
+        description: "Assign user to organization(s). Updates membership if already member of an organization. When department is not given, existing members are removed from their department and get the permission_ levels (or their defaults).",
         inputSchema: z.object({
             user: z.string().describe('user identification string'),
             organizations: z.string().describe('comma-separated list of organization identification strings'),
@@ -550,17 +550,17 @@ export const EDUBASE_API_TOOLS_ORGANIZATIONS = [
         inputSchema: z.object({
             organization: z.string().describe('organization identification string'),
             title: z.string().describe('title of the webhook'),
-            trigger_event: z.enum(['exam-play-result', 'quiz-play-result', 'journey-completed', 'journey-action', 'api']).describe('Type of event to trigger webhook (the users must be members of the organization): - exam-play-result: a user completes an exam in the organization - quiz-play-result: a user completes a quiz in practice mode in the organization - journey-completed: a user finishes an exam journey started by an exam of the organization - journey-action: a user reaches an action node selecting this webhook on such a journey - api: a manual API call is made (useful for testing and debugging)'),
-            endpoint: z.url().describe('URL to send webhook notifications to'),
+            trigger_event: z.enum(['exam-play-result', 'quiz-play-result', 'journey-completed', 'journey-action', 'api']).describe('Type of event to trigger webhook (the users must be members of the organization): - exam-play-result: a user completes an exam in the organization - quiz-play-result: a user completes a Quiz set of the organization outside an exam (e.g. in practice mode) - journey-completed: a user finishes an exam journey started by an exam of the organization - journey-action: a user reaches an action node selecting this webhook on such a journey - api: a manual API call is made (useful for testing and debugging)'),
+            endpoint: z.url().describe('URL to send webhook notifications to, Slack incoming webhook URLs get a text summary instead of the payload'),
             method: z.enum(['POST', 'GET']).optional().describe('HTTP method to use for webhook notifications (default: POST) - POST - GET'),
             authentication: z.enum(['none', 'key']).optional().describe('Type of authentication (default: none): - none: no authentication - key: use a secret key (or password) for authentication'),
             authentication_send: z.enum(['header', 'bearer', 'data']).optional().describe('How to send authentication data (default: data): - header: as header field - bearer: as Bearer token in Authorization header - data: as data field (in body or query string)'),
             authentication_send_header: z.string().optional().describe('name of header field to send authentication data in, required if authentication is set to key and authentication_send is set to header'),
-            authentication_send_data: z.string().optional().describe('name of data field to send authentication data in, required if authentication is set to key and authentication_send is set to data'),
-            authentication_key: z.string().optional().describe('secret key (or password) to use for authentication, required if authentication is set to key'),
-            authentication_key_custom: z.string().optional().describe('custom field name to use as the authentication key, required if authentication is set to key, mutually exclusive with authentication_key'),
-            extra_data: z.string().optional().describe('additional data (as JSON encoded string) to send with the webhook notification'),
-            retry: z.enum(['none', 'error']).optional().describe('How to retry webhook notifications on failure (default: error): - none: no retry - error: delayed retry on any error'),
+            authentication_send_data: z.string().optional().describe('name of data field to send authentication data in, required if authentication is set to key and authentication_send is set to data (or not set)'),
+            authentication_key: z.string().optional().describe('secret key (or password) to use for authentication, this or authentication_key_custom is required if authentication is set to key'),
+            authentication_key_custom: z.string().optional().describe('name of an organization customer field holding the key (custom editions only), mutually exclusive with authentication_key'),
+            extra_data: z.string().optional().describe('additional data (JSON encoded object) merged into the top level of every webhook payload, overriding the event fields of the same name'),
+            retry: z.enum(['none', 'error']).optional().describe('How to retry webhook notifications on failure (default: none): - none: the notification is dropped after the first failed attempt - error: up to 3 more attempts, about an hour apart'),
         }),
         outputSchema: z.object({
             organization: z.string().describe('organization identification string'),
@@ -570,7 +570,7 @@ export const EDUBASE_API_TOOLS_ORGANIZATIONS = [
     // PATCH /organization:webhook - Update organizational webhook
     {
         name: 'edubase_patch_organization_webhook',
-        description: "Enable or disable a webhook of an organization.",
+        description: "Enable or disable a webhook of an organization. Notifications already waiting for delivery are still sent after disabling.",
         inputSchema: z.object({
             organization: z.string().describe('organization identification string'),
             webhook: z.string().describe('webhook identification string'),
@@ -581,7 +581,7 @@ export const EDUBASE_API_TOOLS_ORGANIZATIONS = [
     // DELETE /organization:webhook - Remove webhook from organization
     {
         name: 'edubase_delete_organization_webhook',
-        description: "Remove a webhook from an organization, no more notifications are sent to its endpoint. Use edubase_patch_organization_webhook to only disable it.",
+        description: "Remove a webhook from an organization, no more notifications are sent to its endpoint and the ones waiting for delivery are discarded. Use edubase_patch_organization_webhook to only disable it.",
         inputSchema: z.object({
             organization: z.string().describe('organization identification string'),
             webhook: z.string().describe('webhook identification string'),
@@ -591,11 +591,11 @@ export const EDUBASE_API_TOOLS_ORGANIZATIONS = [
     // POST /organization:webhook:trigger - Trigger an organizational webhook call with optional custom payload
     {
         name: 'edubase_post_organization_webhook_trigger',
-        description: "Trigger an organizational webhook call with optional custom payload. Only triggers webhooks with **trigger_event** set to `api`!.",
+        description: "Trigger an organizational webhook call with an optional custom payload, to test or debug it. Only triggers active webhooks with trigger_event set to api.",
         inputSchema: z.object({
             organization: z.string().describe('organization identification string'),
             webhook: z.string().describe('webhook identification string'),
-            data: z.string().optional().describe('custom payload data to be sent with the webhook call, must be a valid JSON string'),
+            data: z.string().optional().describe('custom payload data to be sent with the webhook call, a JSON encoded object merged with the extra data of the webhook (invalid JSON is ignored)'),
         }),
         outputSchema: z.object({}).optional(),
     },

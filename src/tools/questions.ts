@@ -22,7 +22,7 @@ export const EDUBASE_API_TOOLS_QUESTIONS = [
 		description: "List owned and managed Quiz questions. Returns the question identification strings, external identifiers and AI generated markings. Use edubase_post_question_export to read the content of a question.",
 		inputSchema: z.object({
 			search: z.string().describe('search string to filter results'),
-			limit: z.number().int().describe('limit number of results (default: 16)'),
+			limit: z.number().int().describe('limit number of results (default: 16, maximum: 256)'),
 			page: z.number().int().describe('page number (default: 1), not used in search mode!'),
 		}).partial(),
 		outputSchema: z.object({
@@ -38,7 +38,7 @@ export const EDUBASE_API_TOOLS_QUESTIONS = [
 	// GET /question - Check existing question
 	{
 		name: 'edubase_get_question',
-		description: "Check existing question. Questions are the lowest level in the EduBase hierarchy, serving as the building blocks for Quiz sets. To get question details, use the question export function!",
+		description: "Check that a question exists by its external identifier: returns its identification string, whether it is active and its AI marking. Read its content with edubase_post_question_export.",
 		inputSchema: z.object({
 			id: z.string().describe('external unique question identifier'),
 		}),
@@ -54,15 +54,16 @@ export const EDUBASE_API_TOOLS_QUESTIONS = [
 	// POST /question - Publish or update a question
 	{
 		name: 'edubase_post_question',
-		description: "Publish or update a question, re-posting the same id updates it. Use the edubase-question-creator skill to choose the type and fill in the fields (or read the questions reference with edubase_mcp_reference if the skill is not available): the fields named after a question type are needed for that type (e.g. hotspot_image and hotspot_zones for HOTSPOT). Separate multiple values with &&&. File fields take filename=data, where data is a filebin identifier (preferred, see edubase_post_filebin_upload), base64 data or a URL.",
+		description: "Publish or update a question: re-posting the id of a question that can be modified updates it (and moves it to path). Use the edubase-question-creator skill to choose the type and fill in the fields (or read the questions reference with edubase_mcp_reference if the skill is not available): the fields named after a question type are needed for that type (e.g. hotspot_image and hotspot_zones for HOTSPOT). Separate multiple values with &&&. File fields take filename=data, where data is a filebin identifier (preferred, see edubase_post_filebin_upload), base64 data or a URL.",
 		inputSchema: z.object({
 				id: z.string().max(64).describe('external unique question identifier'),
-				path: z.string().describe('folder in the personal QuestionBase'),
+				path: z.string().describe('folder in the personal QuestionBase, nested folders as /Folder/Subfolder (default: the upload folder of the user)'),
 				type: z.enum(['generic', 'text', 'free-text', 'reading', 'choice', 'multiple-choice', 'order', 'true/false', 'grouping', 'pairing', 'numerical', 'date/time', 'expression', 'matrix:generic', 'matrix', 'matrix:expression', 'set', 'set:text', 'hotspot', 'file']),
 				content: z.string().describe('question text (QUESTION in the documentation), LaTeX only with $$...$$ delimiters'),
 				question_format: z.enum(['NORMAL', 'LATEX', 'LONG']),
-				answer: z.string().describe('correct answer(s)'),
-				language: z.string().describe('ISO 639-1 code'),
+				answer: z.string().describe('correct answer(s), not needed for free-text, file and reading questions'),
+				language: z.string().describe('ISO 639-1 code (default: language of the user)'),
+				active: z.string().describe('- (minus sign) deactivates the question, active by default'),
 				image: z.string(),
 				answer_order: z.enum(['+', '-']),
 				answer_label: z.string(),
@@ -133,13 +134,11 @@ export const EDUBASE_API_TOOLS_QUESTIONS = [
 				hotspot_zones: z.string(),
 				tags: z.string(),
 				label: z.string(),
-				grouping: z.string().describe('number shared by choice questions pooling their incorrect options (not type=grouping or group)'),
-				group: z.string().describe('question group in a Quiz set, only when uploading directly to a Quiz set'),
+				grouping: z.string().describe('number shared by choice questions pooling their incorrect options (not type=grouping, and not a question group of a Quiz set, see edubase_post_quiz_questions)'),
 		}).partial().required({
 			id: true,
 			type: true,
 			content: true,
-			answer: true,
 			ai: true,
 		}),
 		outputSchema: z.object({
@@ -160,7 +159,7 @@ export const EDUBASE_API_TOOLS_QUESTIONS = [
 	// POST /question:export - Generate download link for exporting the question (in JSON format)
 	{
 		name: 'edubase_post_question_export',
-		description: "Generate download link for exporting the question (in JSON format). If a previous valid link exists, it will be returned instead.",
+		description: "Generate a download link for exporting a question in JSON format, the way to read its full content. If a previous valid link exists, it is returned instead. Needs the JSON question export feature and control permission for the question.",
 		inputSchema: z.object({
 			id: z.string().describe('external unique question identifier'),
 		}),
@@ -168,7 +167,7 @@ export const EDUBASE_API_TOOLS_QUESTIONS = [
 			id: z.string().nullable().optional().describe('external unique question identifier (if set for the question)'),
 			question: z.string().describe('question identification string'),
 			url: z.url().describe('download link for the question'),
-			valid: z.string().describe('date of link expiration'),
+			valid: z.string().describe('date and time of link expiration (an hour after generating the link)'),
 		}),
 		/* Only generates a download link, no data is changed */
 		annotations: {

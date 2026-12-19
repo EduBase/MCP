@@ -68,9 +68,38 @@ Tools are grouped into toolsets, so you can expose only the tools you need. Fewe
 
 Select toolsets with a comma-separated list in `EDUBASE_TOOLSETS` (e.g. `questions,quizzes,exams`). Set `EDUBASE_READONLY=true` to expose only the tools that read data (the `get` tools, and the tools that only generate download links, like `edubase_post_question_export`).
 
-Set `EDUBASE_DYNAMIC_TOOLSETS=true` to enable toolsets on demand: sessions start with only the critical tools, and the model enables the toolsets it needs with the `edubase_enable_toolsets` tool (listed with `edubase_list_toolsets`). This keeps the initial tool list small for clients that load every tool upfront, but needs a client that refreshes the tool list when notified about changes.
+When an HTTP transport is used, clients can narrow the configuration further for their own session with the `EduBase-Mcp-Toolsets`, `EduBase-Mcp-ReadOnly` and `EduBase-Mcp-Tool-Search` headers, or the `toolsets`, `read_only` and `tool_search` query parameters (e.g. `https://www.edubase.net/mcp?toolsets=exams&read_only=true`). A session can never enable toolsets or write tools that the server configuration disables.
 
-When an HTTP transport is used, clients can narrow the configuration further for their own session with the `EduBase-Mcp-Toolsets`, `EduBase-Mcp-ReadOnly` and `EduBase-Mcp-Dynamic` headers, or the `toolsets`, `read_only` and `dynamic_toolsets` query parameters (e.g. `https://www.edubase.net/mcp?toolsets=exams&read_only=true`). A session can never enable toolsets or write tools that the server configuration disables.
+### Tool search
+
+The complete tool list is large (about 260,000 characters). Clients that search for tools on demand (e.g. Claude Code and the Claude apps) keep it out of the context of the model themselves, but other clients load every listed tool into every conversation, and some limit the number of tools.
+
+Turn on tool search for these clients. The server then lists only a few tools (about 15,000 characters), and the model finds and runs the rest on demand.
+
+With the provided EduBase MCP server (or any server using an HTTP transport), tool search is chosen per session, so add the `tool_search` query parameter to the URL of the server in your client:
+
+```
+https://www.edubase.net/mcp?tool_search=true
+```
+
+Dedicated instances use their own domain (e.g. `https://yourcompany.edubase.net/mcp?tool_search=true`), and the parameter can be combined with the others (e.g. `?tool_search=true&toolsets=exams,results&read_only=true`). Clients that can send custom headers may send `EduBase-Mcp-Tool-Search: true` instead. Sessions without the parameter or the header keep the complete tool list.
+
+When you run the server yourself, set `EDUBASE_TOOL_SEARCH=true` to turn it on for every session (sessions cannot turn it off then).
+
+In tool search mode these tools are listed:
+
+| Tool | Purpose |
+|---|---|
+| `edubase_search_tools` | Finds tools by keywords (e.g. `export exam results`) or by name, optionally within a toolset, and returns their descriptions and input schemas |
+| `edubase_execute_read` | Runs a found tool that only reads data |
+| `edubase_execute_write` | Runs a found tool that creates or changes data |
+| `edubase_execute_destructive` | Runs a found tool making a change that cannot be undone (deleting, archiving, ownership transfers, new exam rounds, key rotation) |
+
+The tools most conversations start with stay listed and are called directly: `edubase_get_user_me`, `edubase_get_questions`, `edubase_get_quizes`, `edubase_get_exams`, `edubase_get_classes` and `edubase_get_organizations`.
+
+Each execute tool only runs the tools of its own risk, so clients can allow reading without asking and still ask the user to approve changes, based on the annotations of the three tools. Arguments are validated against the input schema of the tool being run, toolsets and read-only mode apply to the searched tools as well (in read-only mode only `edubase_execute_read` is listed). The tool list never changes during a session, so this mode works with every client. Results of the executed tools are returned as JSON text, without structured content.
+
+> **Dynamic toolsets are removed.** `EDUBASE_DYNAMIC_TOOLSETS` (with the `edubase_list_toolsets` and `edubase_enable_toolsets` tools, the `EduBase-Mcp-Dynamic` header and the `dynamic_toolsets` query parameter) changed the tool list during the session, which needs a client following these changes, and which the MCP specification does not allow anymore. Use tool search instead.
 
 ## Prompts
 
@@ -113,7 +142,7 @@ The MCP server can be configured using environment variables. The following vari
 | `EDUBASE_OUTPUT_SCHEMAS` | Output schemas of the tools and structured tool results: `off` lists the tools without output schemas and returns the results as JSON text only, `on` includes the complete output schemas, `fields` includes the output schemas without the field descriptions (keeping the structured results, but saving most of the tokens of the schemas). | No | `fields` |
 | `EDUBASE_CONFIG_PROVIDERS` | Comma-separated list of the hosting providers allowed to supply session configuration in the requests when an HTTP transport is used. Currently only `smithery` is supported (the base64-encoded `config` query parameter). | No | - |
 | `EDUBASE_CONTENT_RESOURCES` | List the exams and Quiz sets of the account as [resources](#resources). Set to `false` to turn them off, e.g. when the server is inspected without credentials. The reference documents stay available. | No | `true` |
-| `EDUBASE_DYNAMIC_TOOLSETS` | Start sessions with only the file upload tools and let the model enable [toolsets](#toolsets) on demand. Value must be `true`. | No | `false` |
+| `EDUBASE_TOOL_SEARCH` | List only a few tools and let the model find and run the rest on demand, see [tool search](#tool-search). Value must be `true`. | No | `false` |
 | `EDUBASE_ELICITATION` | Ask the user through the client to confirm the changes that cannot be undone and to pick the question types of the prompts, if the client supports elicitation. Set to `false` to turn it off. | No | `true` |
 | `EDUBASE_HTTP_PORT` | HTTP server will listen on this port if SSE or streamable HTTP transport mode is used. | No | 3000 |
 | `EDUBASE_OAUTH` | Enables OAuth 2.1 protected-resource behaviour: unauthenticated requests are rejected with `401 + WWW-Authenticate` pointing at `/.well-known/oauth-protected-resource/mcp`, and bearer tokens are forwarded to the EduBase API. | No | `false` |
@@ -143,6 +172,8 @@ For a step-by-step walkthrough, see our blog post on how to [connect EduBase wit
 You can use the provided EduBase MCP server (if available) without any configuration, just by adding it as a remote server in your client with the URL `https://www.edubase.net/mcp` (dedicated instances use their own domain, for example `https://yourcompany.edubase.net/mcp`), if it supports OAuth authentication, or with the appropriate Bearer token in the `Authorization` header (`Authorization: Bearer ${BASE64_ENCODED_TOKEN}`).
 
 **Recommended for www.edubase.net users**, as the server is maintained and updated by us, and you don't have to worry about hosting or configuring it. Just make sure to use the correct URL and authentication method when connecting your client.
+
+If your client loads every listed tool into the conversation or limits the number of tools, use `https://www.edubase.net/mcp?tool_search=true` instead, see [tool search](#tool-search).
 
 ### Installing manually
 
@@ -252,13 +283,13 @@ npx -y @smithery/cli install @EduBase/MCP --client claude
 
 ## Development
 
-Run `npm test` to build the server and check the tool listing: the size budgets of the tool list and the server instructions, the tool descriptions, the toolset, read-only and dynamic toolsets modes, and the configuration handling of the HTTP transport. When new tools exceed a budget, shorten their schemas or raise the budget in `test/server.test.mjs` deliberately, as every client pays for the tool list in every session.
+Run `npm test` to build the server and check the tool listing: the size budgets of the tool list and the server instructions (which clients cut off, Claude Code at 4,096 characters), the tool descriptions, the toolset, read-only and tool search modes (including what a set of example searches finds), and the configuration handling of the HTTP transport. When new tools exceed a budget, shorten their schemas or raise the budget in `test/server.test.mjs` deliberately, as every client pays for the tool list in every session.
 
 The reference documents in `src/references` are generated from the EduBase developer documentation, regenerate them with `node scripts/sync-references.mjs <path to the developer documentation repository>` when the question fields or the exam journey format change.
 
 Merging a pull request labelled `major`, `minor` or `patch` commits the next version to `main` and starts the Publish workflow, which publishes the package to npm and the MCP Registry and the container image to Docker Hub and GitHub Packages, and tags the commit and creates a GitHub release once all of them succeeded. Without one of these labels nothing is released. A version set by hand in the pull request is released as it is. The commit, the tag and the release come from a dedicated release app, whose credentials are in the `release` environment. The Publish workflow runs the tests first, checks the built image before pushing it, and signs in to Docker Hub with OIDC, using the `DOCKERHUB_OIDC_CONNECTIONID` and `DOCKERHUB_OIDC_USERNAME` variables. It pushes to GitHub Packages with the job's `GITHUB_TOKEN`, as GitHub refuses GitHub App tokens there. Run it by hand with a version to retry or rebuild a release: whatever is already on npm and the MCP Registry is skipped, and `latest` only moves for the newest release.
 
-> **Documentation sync point:** tools, prompts and references last synced **2026-12-19** against the **Developer documentation** synced to EduBase release `8.6.29` (the documentation pull request for `8.6.29`), checked against the EduBase at commit `550f6ec32`.
+> **Documentation sync point:** tools, prompts and references last synced **2026-12-19** against the **Developer documentation** synced to EduBase release `8.6.29` (the documentation pull request for `8.6.29`, and the documentation review following it, up to its commit `c7422e3`), checked against the EduBase at commit `550f6ec32`.
 > To bring the server forward, run `git log --oneline <commit>..HEAD` and `git diff <commit>..HEAD -- docs/api/endpoints` in the developer documentation repository, from the commit of the documentation pull request for `8.6.18`, update the affected tools in `src/tools` (and their prompts and toolset guides), regenerate the reference documents, and move this marker to the new HEAD commits. Where the two differ, the EduBase repository wins.
 
 ## Contact

@@ -30,10 +30,10 @@ startCommand:
         title: Read-only
         description: Only expose the tools that read data
         default: false
-      edubaseDynamicToolsets:
+      edubaseToolSearch:
         type: boolean
-        title: Dynamic toolsets
-        description: Start with only the critical tools and enable toolsets on demand
+        title: Tool search
+        description: List only a few tools, the rest is found and run on demand (for clients loading every listed tool into the context of the model)
         default: false
       edubaseContentResources:
         type: boolean
