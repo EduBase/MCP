@@ -178,8 +178,8 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 			start: z.string().describe('start date and time'),
 			end: z.string().describe('end date and time'),
 			deadline: z.string().nullable().optional().describe('latest date and time the exam can be started at (if set for the exam)'),
-			seb_launch_url: z.url().optional().describe('Safe Exam Browser launch URL (only present if secure is true)'),
-			seb_config_url: z.url().optional().describe('Safe Exam Browser configuration file URL (only present if secure is true)'),
+			seb_launch_url: z.url().optional().describe('Safe Exam Browser launch URL (only present if secure is true, secure login link for controllers)'),
+			seb_config_url: z.url().optional().describe('Safe Exam Browser configuration file URL (only present if secure is true, secure login link for controllers)'),
 		}),
 	},
 
@@ -386,7 +386,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 	// GET /exam:autologin - Get the automatic login configuration of an exam
 	{
 		name: 'edubase_get_exam_autologin',
-		description: "Get the automatic login configuration of an exam: whether it is enabled, the PIN code, the login and results links, and whether exam accounts are generated or registered users can join automatically.",
+		description: "Get the automatic login configuration of an exam: whether it is enabled, the PIN code, the login and results links, and automatic account/join settings.",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
 		}),
@@ -394,9 +394,10 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 			exam: z.string().describe('exam identification string'),
 			autologin: z.boolean().describe('automatic login is enabled'),
 			pin: z.string().nullable().optional().describe('PIN code of the exam (only present if autologin is true and a PIN code is set)'),
-			url: z.url().optional().describe('login URL of the exam, the shortlink or the Safe Exam Browser launch URL if configured (only present if autologin is true)'),
-			results_url: z.url().optional().describe('URL where examinees can look up their own results (only present if autologin is true and results can be viewed with an identifier)'),
-			autoadd: z.boolean().optional().describe('new exam accounts are generated automatically on demand (only present if autologin is true)'),
+			url: z.url().optional().describe('login URL, the shortlink or the Safe Exam Browser launch URL if configured (only present if autologin is true)'),
+			secure: z.boolean().optional().describe('login URL holds a random string, no PIN (only present if autologin is true)'),
+			results_url: z.url().optional().describe('URL where examinees look up their results (only present if autologin is true and results can be viewed with an identifier)'),
+			autoadd: z.boolean().optional().describe('new exam accounts are generated on demand (only present if autologin is true)'),
 			autojoin: z.boolean().optional().describe('already registered users can join the exam automatically (only present if autologin is true)'),
 			autojoin_limited: z.boolean().optional().describe('automatic joining is limited to the assigned users (only present if autojoin is true)'),
 		}),
@@ -405,21 +406,24 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 	// POST /exam:autologin - Enable or reconfigure automatic login for an exam
 	{
 		name: 'edubase_post_exam_autologin',
-		description: "Enable or reconfigure automatic login for an exam, optionally with a shortlink for the login link. Returns the configuration with the PIN code and login link, the same way as edubase_get_exam_autologin. Not available for homeworks, and exam accounts have to be generated for the exam first (see edubase_post_exam_users_generate). Disable it with edubase_delete_exam_autologin.",
+		description: "Enable or reconfigure automatic login for an exam, optionally with a shortlink or a secure link. Returns the same as edubase_get_exam_autologin. Not available for homeworks, and exam accounts have to be generated for the exam first (see edubase_post_exam_users_generate). Disable it with edubase_delete_exam_autologin.",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
-			se: z.string().optional().describe('shortlink for the login URL, at least 3 characters long (with a + sign automatically prepended), send an empty value to remove the current shortlink, needs the shortlink feature to be enabled and cannot be used with secure (Safe Exam Browser) exams'),
+			se: z.string().optional().describe('shortlink for the login URL, at least 3 characters (a + sign is prepended), empty to remove it, needs the shortlink feature, not for Safe Exam Browser exams'),
 			autoadd: z.boolean().optional().describe('generate new exam accounts automatically on demand, needs special privileges to set!'),
 			autojoin: z.boolean().optional().describe('allow already registered users to join the exam automatically, needs special privileges to set!'),
 			autojoin_limited: z.boolean().optional().describe('limit automatic joining to the users assigned to the exam, only used when autojoin is set to true in the same call, needs special privileges to set! (default: false)'),
+			secure: z.boolean().optional().describe('optional, use a login link with a random string, removes the PIN code (default: current setting)'),
+			secure_renew: z.boolean().optional().describe('optional, new random string for the secure link (default: false)'),
 		}),
 		outputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
 			autologin: z.boolean().describe('automatic login is enabled'),
 			pin: z.string().nullable().optional().describe('PIN code of the exam (only present if autologin is true and a PIN code is set)'),
-			url: z.url().optional().describe('login URL of the exam, the shortlink or the Safe Exam Browser launch URL if configured (only present if autologin is true)'),
-			results_url: z.url().optional().describe('URL where examinees can look up their own results (only present if autologin is true and results can be viewed with an identifier)'),
-			autoadd: z.boolean().optional().describe('new exam accounts are generated automatically on demand (only present if autologin is true)'),
+			url: z.url().optional().describe('login URL, the shortlink or the Safe Exam Browser launch URL if configured (only present if autologin is true)'),
+			secure: z.boolean().optional().describe('login URL holds a random string, no PIN (only present if autologin is true)'),
+			results_url: z.url().optional().describe('URL where examinees look up their results (only present if autologin is true and results can be viewed with an identifier)'),
+			autoadd: z.boolean().optional().describe('new exam accounts are generated on demand (only present if autologin is true)'),
 			autojoin: z.boolean().optional().describe('already registered users can join the exam automatically (only present if autologin is true)'),
 			autojoin_limited: z.boolean().optional().describe('automatic joining is limited to the assigned users (only present if autojoin is true)'),
 		}),
@@ -428,7 +432,7 @@ export const EDUBASE_API_TOOLS_EXAMS = [
 	// DELETE /exam:autologin - Disable automatic login for an exam
 	{
 		name: 'edubase_delete_exam_autologin',
-		description: "Disable automatic login for an exam. The PIN code and the shortlink of the exam are removed as well.",
+		description: "Disable automatic login for an exam. The PIN code, shortlink and secure link are removed as well.",
 		inputSchema: z.object({
 			exam: z.string().describe('exam identification string'),
 		}),
