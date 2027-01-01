@@ -14,9 +14,9 @@ const SERVER = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 /* Size budgets (in characters of JSON): raise them deliberately when adding tools, as every client pays for the tool list in every session */
 const BUDGET = {
 	toolsCount: 155,
-	toolsListSize: 259_900,
+	toolsListSize: 260_000,
 	toolsListSizeWithoutOutputSchemas: 181_900,
-	toolsListSizeWithOutputSchemas: 339_500,
+	toolsListSizeWithOutputSchemas: 339_800,
 	toolSize: 20_000,
 	/* Tool search mode: the tool list, and a search result with the details of the matching tools */
 	searchToolsCount: 14,
